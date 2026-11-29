@@ -39,13 +39,13 @@ spec:
   endpoints:
   - dnsName: smoke-t.example.com
     recordTTL: 300
-    recordType: CNAME
+    recordType: A
     targets:
-      - placeholder
+      - 5.6.7.8
 ```
 
-- **Without `--force-default-targets` (New Behavior):** A CNAME record for `smoke-t.example.com` will be created pointing to `placeholder`.
-- **With `--force-default-targets` (Legacy Behavior):** A CNAME record for `smoke-t.example.com` will be created pointing to `1.2.3.4`. The `placeholder` target will be ignored.
+- **Without `--force-default-targets` (New Behavior):** An A record for `smoke-t.example.com` will be created pointing to `5.6.7.8`.
+- **With `--force-default-targets` (Legacy Behavior):** An A record for `smoke-t.example.com` will be created pointing to `1.2.3.4`. The `5.6.7.8` target will be ignored.
 
 ### DNSEndpoint with Empty/No Targets
 
@@ -62,11 +62,11 @@ spec:
   endpoints:
   - dnsName: smoke-nt.example.com
     recordTTL: 300
-    recordType: CNAME
+    recordType: A
 ```
 
-- **Without `--force-default-targets` (New Behavior):** A CNAME record for `smoke-nt.example.com` will be created pointing to `1.2.3.4`.
-- **With `--force-default-targets` (Legacy Behavior):** A CNAME record for `smoke-nt.example.com` will be created pointing to `1.2.3.4`.
+- **Without `--force-default-targets` (New Behavior):** An A record for `smoke-nt.example.com` will be created pointing to `1.2.3.4`.
+- **With `--force-default-targets` (Legacy Behavior):** An A record for `smoke-nt.example.com` will be created pointing to `1.2.3.4`.
 - **Without `--default-targets`:** The endpoint is skipped.
 
 `--force-default-targets` allows migration path to clean CRD resources.
