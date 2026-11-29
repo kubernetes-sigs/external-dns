@@ -996,6 +996,34 @@ func TestUnstructuredFqdnTemplatingExamples(t *testing.T) {
 					WithLabel(endpoint.ResourceLabelKey, "configmap/default/annotated-cm"),
 			},
 		},
+		{
+			title: "combine with target annotation and no target-template",
+			cfg: cfg{
+				resources:    []string{"configmaps.v1"},
+				fqdnTemplate: "{{.Name}}.example.com",
+				combine:      true,
+			},
+			objects: []*unstructured.Unstructured{
+				{
+					Object: map[string]any{
+						"apiVersion": "v1",
+						"kind":       "ConfigMap",
+						"metadata": map[string]any{
+							"name":      "cm",
+							"namespace": "default",
+							"annotations": map[string]any{
+								annotations.ControllerKey: annotations.ControllerValue,
+								annotations.TargetKey:     "1.2.3.4",
+							},
+						},
+					},
+				},
+			},
+			expected: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("cm.example.com", endpoint.RecordTypeA, "1.2.3.4").
+					WithLabel(endpoint.ResourceLabelKey, "configmap/default/cm"),
+			},
+		},
 	} {
 		t.Run(tt.title, func(t *testing.T) {
 			kubeClient, dynamicClient := setupUnstructuredTestClients(t, tt.cfg.resources, tt.objects)
