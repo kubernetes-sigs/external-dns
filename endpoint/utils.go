@@ -173,7 +173,7 @@ func MergeEndpoints(endpoints []*Endpoint) []*Endpoint {
 			RecordTTL:     ep.RecordTTL,
 		}
 		// CNAME and DNAME records can only have one target per DNS spec, and they should not be merged.
-		// One without targets is kept for --default-targets to fill; CheckEndpoint drops it if nothing does.
+		// One without targets is kept for --default-targets to fill; Validate drops it if nothing does.
 		if (ep.RecordType == RecordTypeCNAME || ep.RecordType == RecordTypeDNAME) && len(ep.Targets) > 0 {
 			key.Target = ep.Targets[0]
 			singleKey := ep.RecordType + "/" + ep.DNSName + "/" + ep.SetIdentifier

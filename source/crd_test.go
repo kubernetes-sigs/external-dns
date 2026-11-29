@@ -633,7 +633,7 @@ func TestCRDSourceIllegalTargetWarnings(t *testing.T) {
 			wantWarning: `target "_sip._udp.example.org" must be absolute for a NAPTR record — use "_sip._udp.example.org."`,
 		},
 		{
-			title: "CNAME with empty targets is rejected under --default-targets",
+			title: "CNAME with empty targets is accepted under --default-targets",
 			endpoints: []*endpoint.Endpoint{
 				{
 					DNSName:    "example.org",
@@ -642,7 +642,31 @@ func TestCRDSourceIllegalTargetWarnings(t *testing.T) {
 					RecordTTL:  180,
 				},
 			},
-			wantWarning: `no targets: a CNAME record needs one target`,
+			wantWarning: ``,
+		},
+		{
+			title: "DNAME with empty targets is rejected under --default-targets",
+			endpoints: []*endpoint.Endpoint{
+				{
+					DNSName:    "example.org",
+					Targets:    endpoint.Targets{},
+					RecordType: endpoint.RecordTypeDNAME,
+					RecordTTL:  180,
+				},
+			},
+			wantWarning: `no targets: --default-targets does not fill DNAME records`,
+		},
+		{
+			title: "TXT with empty targets is rejected under --default-targets",
+			endpoints: []*endpoint.Endpoint{
+				{
+					DNSName:    "example.org",
+					Targets:    endpoint.Targets{},
+					RecordType: endpoint.RecordTypeTXT,
+					RecordTTL:  180,
+				},
+			},
+			wantWarning: `no targets: --default-targets does not fill TXT records`,
 		},
 		{
 			title: "SRV target with trailing dot produces no warning (#6357)",
