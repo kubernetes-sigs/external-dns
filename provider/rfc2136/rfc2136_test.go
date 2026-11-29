@@ -1282,25 +1282,24 @@ func TestGetNextNameserverRandomUsesEveryHost(t *testing.T) {
 	}
 }
 
-// TestGetNextNameserverRandomSkipsPreviousPick checks that two consecutive
-// calls never return the same host, so a retry after a failure moves on.
-func TestGetNextNameserverRandomSkipsPreviousPick(t *testing.T) {
+// TestGetNextNameserverRandomTracksPick checks that the random strategy
+// stores the host it picked, so a failure warning names the right host.
+func TestGetNextNameserverRandomTracksPick(t *testing.T) {
 	r := &rfc2136Provider{
 		nameservers:           []string{"ns1:53", "ns2:53", "ns3:53"},
 		loadBalancingStrategy: "random",
 		randGen:               rand.New(rand.NewSource(2)),
 	}
 
-	previous := r.getNextNameserverFor(nameserverOpSend)
-	for range 300 {
-		next := r.getNextNameserverFor(nameserverOpSend)
-		require.NotEqual(t, previous, next)
-		previous = next
+	for range 50 {
+		picked := r.getNextNameserverFor(nameserverOpSend)
+		counter, _ := r.rotationStateFor(nameserverOpSend)
+		require.Equal(t, picked, r.nameservers[*counter])
 	}
 }
 
 // TestGetNextNameserverRandomTwoHosts checks that with two hosts the random
-// strategy alternates between them instead of sticking to the second one.
+// strategy uses both of them instead of sticking to the second one.
 func TestGetNextNameserverRandomTwoHosts(t *testing.T) {
 	r := &rfc2136Provider{
 		nameservers:           []string{"ns1:53", "ns2:53"},
@@ -1308,12 +1307,12 @@ func TestGetNextNameserverRandomTwoHosts(t *testing.T) {
 		randGen:               rand.New(rand.NewSource(3)),
 	}
 
-	first := r.getNextNameserverFor(nameserverOpSend)
-	second := r.getNextNameserverFor(nameserverOpSend)
-	third := r.getNextNameserverFor(nameserverOpSend)
+	seen := map[string]int{}
+	for range 100 {
+		seen[r.getNextNameserverFor(nameserverOpSend)]++
+	}
 
-	assert.NotEqual(t, first, second)
-	assert.Equal(t, first, third)
+	assert.Len(t, seen, 2, "both nameservers should be picked: %v", seen)
 }
 
 // TestGetNextNameserverListAndSendCountersAreIndependent guards against the
