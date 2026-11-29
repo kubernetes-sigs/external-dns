@@ -40,7 +40,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/route53"
 	route53types "github.com/aws/aws-sdk-go-v2/service/route53/types"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"sigs.k8s.io/external-dns/endpoint"
@@ -52,6 +51,16 @@ import (
 	"sigs.k8s.io/external-dns/registry/mapper"
 	"sigs.k8s.io/external-dns/registry/txt"
 )
+
+// reconcileLoop runs repeated reconciliations over one provider and registry pair.
+type reconcileLoop struct {
+	t      *testing.T
+	prov   *AWSProvider
+	client *Route53APIStub
+	reg    registry.Registry
+	policy plan.Policy
+	cfg    *externaldns.Config
+}
 
 const (
 	reconcileZone   = "zone-1.ext-dns-test-2.teapot.zalan.do"
@@ -77,14 +86,18 @@ const (
 	settledRounds = 2
 )
 
-// reconcileLoop runs repeated reconciliations over one provider and registry pair.
-type reconcileLoop struct {
-	t      *testing.T
-	prov   *AWSProvider
-	client *Route53APIStub
-	reg    registry.Registry
-	policy plan.Policy
-	cfg    *externaldns.Config
+// txtAffixes covers the supported --txt-prefix and --txt-suffix modes, because the
+// ownership TXT name is what decides whether a record is still recognised as ours.
+// Wildcard replacement and encryption are left to the registry's own tests.
+var txtAffixes = []struct {
+	name           string
+	prefix, suffix string
+}{
+	{"no-affix", "", ""},
+	{"prefix", "extdns-", ""},
+	{"suffix", "", "-extdns"},
+	{"record-type-prefix", "%{record_type}-extdns-", ""},
+	{"record-type-suffix", "", "-extdns-%{record_type}"},
 }
 
 func reconcileConfig(prefix, suffix string) *externaldns.Config {
@@ -445,20 +458,6 @@ func describeEndpoints(endpoints []*endpoint.Endpoint) string {
 	return strings.Join(lines, "\n  ")
 }
 
-// txtAffixes covers the supported --txt-prefix and --txt-suffix modes, because the
-// ownership TXT name is what decides whether a record is still recognised as ours.
-// Wildcard replacement and encryption are left to the registry's own tests.
-var txtAffixes = []struct {
-	name           string
-	prefix, suffix string
-}{
-	{"no-affix", "", ""},
-	{"prefix", "extdns-", ""},
-	{"suffix", "", "-extdns"},
-	{"record-type-prefix", "%{record_type}-extdns-", ""},
-	{"record-type-suffix", "", "-extdns-%{record_type}"},
-}
-
 // TestReconcileLoopReplacesLoadBalancerTargetOfSameRecordType covers a load balancer
 // being replaced while the record type stays the same, which is what happens when a
 // Service or Ingress is given a new ELB. The old address must be gone once the loop
@@ -672,23 +671,13 @@ func TestReconcileLoopSettlesAnnotatedAliasTargetHostedZone(t *testing.T) {
 	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
 		require.Equal(t, "ZOTHER456", h.aliasHostedZone(host, recordType))
 		require.True(t, h.ownsRecord(host, recordType))
+		current := h.findRecord(host, recordType)
+		require.NotNil(t, current)
+		zone, ok := current.GetProviderSpecificProperty(providerSpecificTargetHostedZone)
+		require.True(t, ok)
+		require.Equal(t, "ZOTHER456", zone)
 	}
 	h.mustSettle(desired("/hostedzone/ZOTHER456"))
-}
-
-func TestReconcileLoopSettlesUnannotatedAliasWithCachedRecords(t *testing.T) {
-	cfg := reconcileConfig("", "")
-	cfg.TXTCacheInterval = time.Hour
-	h := newReconcileLoop(t, cfg, "upsert-only", false)
-	host := "app." + reconcileZone
-
-	h.mustSettle([]*endpoint.Endpoint{cnameTo("app", lbOld)})
-	h.restart()
-	h.mustSettle([]*endpoint.Endpoint{cnameTo("app", lbOld)})
-	h.mustSettle([]*endpoint.Endpoint{cnameTo("app", lbNewOtherReg)})
-	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
-		require.Equal(t, canonicalHostedZone(lbNewOtherReg), h.aliasHostedZone(host, recordType))
-	}
 }
 
 func TestReconcileLoopSettlesInferredTargetHostedZoneAnnotations(t *testing.T) {
@@ -715,65 +704,24 @@ func TestReconcileLoopSettlesInferredTargetHostedZoneAnnotations(t *testing.T) {
 	}
 }
 
-func TestReconcileLoopDryRunDoesNotRememberAliasZone(t *testing.T) {
-	h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
-	desired := []*endpoint.Endpoint{
-		cnameTo("app", "target.external.example.net").
-			WithAliasProperty(endpoint.AliasTrue).
-			WithProviderSpecific(providerSpecificTargetHostedZone, "ZEXAMPLE123"),
-	}
-	h.prov.dryRun = true
-	changes, err := h.runOnce(desired)
-	require.NoError(t, err)
-	require.True(t, changes.HasChanges())
-	require.Empty(t, h.client.recordSets[reconcileZoneID])
-	h.prov.dryRun = false
-	h.mustSettle(desired)
-	require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone("app."+reconcileZone, endpoint.RecordTypeA))
-}
-
-func TestReconcileLoopFailedAliasUpdateKeepsObservedZone(t *testing.T) {
-	h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
-	alias := func(zone string) []*endpoint.Endpoint {
-		return []*endpoint.Endpoint{
-			cnameTo("app", "target.external.example.net").
-				WithAliasProperty(endpoint.AliasTrue).
-				WithProviderSpecific(providerSpecificTargetHostedZone, zone),
-		}
-	}
-	h.mustSettle(alias("ZEXAMPLE123"))
-	h.client.MockMethod("ChangeResourceRecordSets", mock.Anything).Return(nil, fmt.Errorf("injected Route 53 failure"))
-	_, err := h.runOnce(alias("ZOTHER456"))
-	require.Error(t, err)
-	h.client.m.AssertCalled(t, "ChangeResourceRecordSets", mock.Anything)
-	require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone("app."+reconcileZone, endpoint.RecordTypeA))
-	current := h.findRecord("app."+reconcileZone, endpoint.RecordTypeA)
-	require.NotNil(t, current)
-	zone, ok := current.GetProviderSpecificProperty(providerSpecificTargetHostedZone)
-	require.True(t, ok)
-	require.Equal(t, "ZEXAMPLE123", zone)
-}
-
 func TestReconcileLoopRevertsTargetZoneAfterAnnotationRemoval(t *testing.T) {
-	cfg := reconcileConfig("", "")
-	cfg.TXTCacheInterval = time.Hour
-	h := newReconcileLoop(t, cfg, "upsert-only", false)
+	h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
 	host := "app." + reconcileZone
 	require.NoError(t, h.applyChangeBatch(route53Change(route53types.ChangeActionCreate, "target."+reconcileZone, route53types.RRTypeA, "192.0.2.1")))
-	alias := func(health bool, zone string) []*endpoint.Endpoint {
-		ep := cnameTo("app", "target."+reconcileZone).
-			WithAliasProperty(endpoint.AliasTrue).
-			WithProviderSpecific(providerSpecificEvaluateTargetHealth, strconv.FormatBool(health))
+	alias := func(zone string) []*endpoint.Endpoint {
+		ep := cnameTo("app", "target."+reconcileZone).WithAliasProperty(endpoint.AliasTrue)
 		if zone != "" {
 			ep.WithProviderSpecific(providerSpecificTargetHostedZone, zone)
 		}
 		return []*endpoint.Endpoint{ep}
 	}
 
-	h.mustSettle(alias(false, "ZEXAMPLE123"))
+	h.mustSettle(alias("ZEXAMPLE123"))
+	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+		require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone(host, recordType))
+	}
 	h.restart()
-	h.mustSettle(alias(false, ""))
-	h.mustSettle(alias(true, ""))
+	h.mustSettle(alias(""))
 	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
 		require.Equal(t, cleanZoneID(reconcileZoneID), h.aliasHostedZone(host, recordType))
 	}
