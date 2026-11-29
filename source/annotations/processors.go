@@ -29,12 +29,12 @@ const (
 	skipCtrlMsg = "Skipping '%s/%s/%s' because controller '%s' value does not match, found: '%s', required: '%s'"
 )
 
-func aliasFromAnnotations(annotations map[string]string) (endpoint.AliasType, bool) {
+func aliasFromAnnotations(annotations map[string]string) endpoint.AliasType {
 	switch alias := endpoint.NormalizeAliasType(annotations[AliasKey]); alias {
 	case endpoint.AliasTrue, endpoint.AliasA, endpoint.AliasAAAA:
-		return alias, true
+		return alias
 	default:
-		return endpoint.AliasNone, false
+		return endpoint.AliasNone
 	}
 }
 

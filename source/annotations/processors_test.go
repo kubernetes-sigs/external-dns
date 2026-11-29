@@ -226,43 +226,21 @@ func TestGetAliasFromAnnotations(t *testing.T) {
 		name          string
 		annotations   map[string]string
 		expectedAlias endpoint.AliasType
-		expectedOK    bool
 	}{
 		{
 			name:          "alias annotation exists and is true",
 			annotations:   map[string]string{AliasKey: "true"},
 			expectedAlias: endpoint.AliasTrue,
-			expectedOK:    true,
 		},
 		{
 			name:          "alias annotation requests A only",
 			annotations:   map[string]string{AliasKey: "A"},
 			expectedAlias: endpoint.AliasA,
-			expectedOK:    true,
 		},
 		{
 			name:          "alias annotation requests AAAA only",
 			annotations:   map[string]string{AliasKey: "AAAA"},
 			expectedAlias: endpoint.AliasAAAA,
-			expectedOK:    true,
-		},
-		{
-			name:          "alias annotation true ignores case",
-			annotations:   map[string]string{AliasKey: "True"},
-			expectedAlias: endpoint.AliasTrue,
-			expectedOK:    true,
-		},
-		{
-			name:          "alias annotation A ignores case",
-			annotations:   map[string]string{AliasKey: "a"},
-			expectedAlias: endpoint.AliasA,
-			expectedOK:    true,
-		},
-		{
-			name:          "alias annotation AAAA ignores case",
-			annotations:   map[string]string{AliasKey: "aaaa"},
-			expectedAlias: endpoint.AliasAAAA,
-			expectedOK:    true,
 		},
 		{
 			name:        "alias annotation exists and is false",
@@ -280,9 +258,7 @@ func TestGetAliasFromAnnotations(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			alias, ok := aliasFromAnnotations(tt.annotations)
-			assert.Equal(t, tt.expectedOK, ok)
-			assert.Equal(t, tt.expectedAlias, alias)
+			assert.Equal(t, tt.expectedAlias, aliasFromAnnotations(tt.annotations))
 		})
 	}
 }

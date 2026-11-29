@@ -341,6 +341,12 @@ func TestGetProviderSpecificAliasAnnotations(t *testing.T) {
 			expectedKey:   AliasKey,
 			expectedValue: "AAAA",
 		},
+		{
+			title:         "alias annotation value is normalized to canonical case",
+			annotations:   map[string]string{AliasKey: "aaaa"},
+			expectedKey:   AliasKey,
+			expectedValue: "AAAA",
+		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			providerSpecificAnnotations, _ := ProviderSpecificAnnotations(tc.annotations)

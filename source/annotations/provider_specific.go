@@ -50,7 +50,7 @@ var warnedLegacyNames sync.Map
 func ProviderSpecificAnnotations(annotations map[string]string) (endpoint.ProviderSpecific, string) {
 	providerSpecificAnnotations := endpoint.ProviderSpecific{}
 
-	if alias, ok := aliasFromAnnotations(annotations); ok {
+	if alias := aliasFromAnnotations(annotations); alias != endpoint.AliasNone {
 		providerSpecificAnnotations = append(providerSpecificAnnotations, endpoint.ProviderSpecificProperty{
 			Name:  endpoint.ProviderSpecificAlias,
 			Value: string(alias),
