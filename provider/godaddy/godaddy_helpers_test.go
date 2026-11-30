@@ -347,7 +347,7 @@ func expectZoneWithRecord(client *mockGoDaddyClient, records ...gdRecordField) {
 func summarize(endpoints []*endpoint.Endpoint) []string {
 	out := make([]string, 0, len(endpoints))
 	for _, ep := range endpoints {
-		targets := slices.Clone(ep.Targets)
+		targets := slices.Clone([]string(ep.Targets))
 		slices.Sort(targets)
 		out = append(out, fmt.Sprintf("%s %s %d %v", ep.DNSName, ep.RecordType, ep.RecordTTL, targets))
 	}
