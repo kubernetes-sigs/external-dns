@@ -20,6 +20,11 @@ listener has a `hostname`, it narrows the set of domain names from the \*Route t
 that overlaps the `hostname`. If a matching listener does not have a `hostname`, it uses
 the un-narrowed set of domain names.
 
+The exception is a \*Route annotated with
+`external-dns.kubernetes.io/gateway-hostname-source: annotation-only`: its annotation hostnames
+name DNS records rather than routed hosts, so they are not narrowed to the listener `hostname`
+and are published as written, wildcards included. The listener must still match and accept the \*Route.
+
 ### Domain names from Route
 
 The set of domain names from a \*Route is sourced from the following places:

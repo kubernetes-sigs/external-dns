@@ -182,6 +182,13 @@ spec:
 
 In this example, External DNS will create DNS records only for `company.private.example.com` based on the annotation, ignoring the `hostnames` field in the `HTTPRoute` spec. This prevents conflicts with existing CNAME records while enabling public resolution for specific endpoints.
 
+With `annotation-only`, the annotation hostnames name DNS records, not routed hosts: they do not need to match the listener `hostname` and are published as written, wildcards included.
+The Route must still be accepted by the parent and attached to a matching listener.
+
+With several parents, each annotation hostname gets the targets of every parent that accepts the Route. To publish
+different hostnames to different Gateways, use a separate Route per Gateway.
+See [Domain names](gateway.md#domain-names) for details.
+
 For a complete list of supported annotations, see the
 [annotations documentation](../annotations/annotations.md#gateway-api-annotation-placement).
 
