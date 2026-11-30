@@ -1521,22 +1521,6 @@ func TestGenerateTXTWithMigration(t *testing.T) {
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
 	gotTXTBeforeMigration := r.generateTXTRecord(record)
 	assert.Equal(t, expectedTXTBeforeMigration, gotTXTBeforeMigration)
-
-	expectedTXTAfterMigration := []*endpoint.Endpoint{
-		{
-			DNSName:    "a-foo.test-zone.example.org",
-			Targets:    endpoint.Targets{"\"heritage=external-dns,external-dns/owner=foobar\""},
-			RecordType: endpoint.RecordTypeTXT,
-			Labels: map[string]string{
-				endpoint.OwnedRecordLabelKey: "foo.test-zone.example.org",
-			},
-		},
-	}
-
-	rMigrated, _ := newRegistry(p, "", "", "foobar", time.Hour, "", []string{}, []string{}, false, nil, "owner")
-	gotTXTAfterMigration := rMigrated.generateTXTRecord(record)
-	assert.Equal(t, expectedTXTAfterMigration, gotTXTAfterMigration)
-
 }
 
 func TestGenerateTXTForAAAA(t *testing.T) {
@@ -2542,21 +2526,12 @@ func TestTXTRegistryRecordsForceUpdateOnMigrationWithEncryption(t *testing.T) {
 	}
 }
 
-// TestOwnerIDMigration_IdenticalDataRecord is a regression test for issue #6671.
-//
-// When --migrate-from-txt-owner is set and the data record (A/CNAME) is
-// otherwise identical (same name, same target, same TTL), the plan must still
-// emit an update so that the companion TXT record is rewritten from the old
-// owner ID to the new one. Before the fix, Records() mutated the owner label
-// in place but did not set providerSpecificForceUpdate, so providerSpecificChanged
-// returned false, and the plan silently dropped the update — leaving the TXT
-// record permanently stale.
+// TestOwnerIDMigration_IdenticalDataRecord is a regression test for #6671.
 func TestOwnerIDMigration_IdenticalDataRecord(t *testing.T) {
 	ctx := t.Context()
 	p := inmemory.NewInMemoryProvider()
 	require.NoError(t, p.CreateZone(testZone))
 
-	// Seed the zone: one A record owned by "old-owner".
 	oldOwnerRegistry, err := newRegistry(p, "%{record_type}-", "", "old-owner", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "")
 	require.NoError(t, err)
 	require.NoError(t, oldOwnerRegistry.ApplyChanges(ctx, &plan.Changes{
@@ -2565,17 +2540,14 @@ func TestOwnerIDMigration_IdenticalDataRecord(t *testing.T) {
 		},
 	}))
 
-	// Capture what ApplyChanges receives so we can inspect the TXT companion.
 	var appliedChanges *plan.Changes
 	p.OnApplyChanges = func(changes *plan.Changes) {
 		appliedChanges = changes
 	}
 
-	// Create a registry with new-owner migrating from old-owner.
 	newOwnerRegistry, err := newRegistry(p, "%{record_type}-", "", "new-owner", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "old-owner")
 	require.NoError(t, err)
 
-	// Records() should re-label the endpoint with new-owner and set forceUpdate.
 	current, err := newOwnerRegistry.Records(ctx)
 	require.NoError(t, err)
 	require.Len(t, current, 1, "Records should return the one A record")

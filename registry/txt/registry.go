@@ -412,10 +412,6 @@ func (im *TXTRegistry) txtRecordName(r *endpoint.Endpoint) (string, bool) {
 func (im *TXTRegistry) generateTXTRecordWithFilter(r *endpoint.Endpoint, filter func(*endpoint.Endpoint) bool) []*endpoint.Endpoint {
 	endpoints := make([]*endpoint.Endpoint, 0)
 
-	if im.oldOwnerID != "" && r.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
-		r.Labels[endpoint.OwnerLabelKey] = im.ownerID
-	}
-
 	name, ok := im.txtRecordName(r)
 	if !ok {
 		log.Errorf("Cannot create ownership TXT record for %s: a label of %q is longer than 63 characters", r.DNSName, name)
