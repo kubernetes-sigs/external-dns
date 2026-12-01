@@ -888,14 +888,9 @@ func (t Targets) validateTLSARecord() error {
 	return nil
 }
 
-// isValidDomainName rejects whitespace and empty labels, which dns.IsDomainName
-// accepts because a label may hold any octet on the wire.
+// dns.IsDomainName accepts whitespace (a wire-format label may hold any octet) and the root ".".
 func isValidDomainName(name string) bool {
-	if name == "" || strings.ContainsFunc(name, unicode.IsSpace) {
-		return false
-	}
-	trimmed := strings.TrimSuffix(name, ".")
-	if trimmed == "" || slices.Contains(strings.Split(trimmed, "."), "") {
+	if name == "." || strings.ContainsFunc(name, unicode.IsSpace) {
 		return false
 	}
 	_, ok := dns.IsDomainName(name)

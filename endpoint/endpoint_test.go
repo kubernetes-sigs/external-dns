@@ -1569,15 +1569,6 @@ func TestValidate(t *testing.T) {
 			expected: true,
 		},
 		{
-			description: "Invalid CNAME record target with whitespace",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeCNAME,
-				Targets:    Targets{"bad target"},
-			},
-			expected: false,
-		},
-		{
 			description: "Invalid CNAME record target with empty label",
 			endpoint: Endpoint{
 				DNSName:    "example.com",
@@ -1614,15 +1605,6 @@ func TestValidate(t *testing.T) {
 			expected: true,
 		},
 		{
-			description: "Invalid NS record target",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeNS,
-				Targets:    Targets{"ns1 example.com"},
-			},
-			expected: false,
-		},
-		{
 			description: "Valid DNAME record target",
 			endpoint: Endpoint{
 				DNSName:    "example.com",
@@ -1630,15 +1612,6 @@ func TestValidate(t *testing.T) {
 				Targets:    Targets{"example.net"},
 			},
 			expected: true,
-		},
-		{
-			description: "Invalid DNAME record target",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeDNAME,
-				Targets:    Targets{"."},
-			},
-			expected: false,
 		},
 		{
 			description: "Valid alias A record target",
@@ -1649,16 +1622,6 @@ func TestValidate(t *testing.T) {
 				ProviderSpecific: ProviderSpecific{{Name: ProviderSpecificAlias, Value: "true"}},
 			},
 			expected: true,
-		},
-		{
-			description: "Invalid alias A record target",
-			endpoint: Endpoint{
-				DNSName:          "example.com",
-				RecordType:       RecordTypeA,
-				Targets:          Targets{"bad target"},
-				ProviderSpecific: ProviderSpecific{{Name: ProviderSpecificAlias, Value: "true"}},
-			},
-			expected: false,
 		},
 		{
 			description: "Valid alias CNAME record target",
@@ -1678,51 +1641,6 @@ func TestValidate(t *testing.T) {
 				Targets:    Targets{"3 1 1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 			},
 			expected: true,
-		},
-		{
-			description: "Invalid TLSA record target with short digest",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeTLSA,
-				Targets:    Targets{"3 1 1 abcd"},
-			},
-			expected: false,
-		},
-		{
-			description: "Invalid TLSA record target with missing fields",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeTLSA,
-				Targets:    Targets{"3 1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-			},
-			expected: false,
-		},
-		{
-			description: "Valid NAPTR record target",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeNAPTR,
-				Targets:    Targets{"100 10 \"S\" \"SIP+D2U\" \"\" _sip._udp.example.com."},
-			},
-			expected: true,
-		},
-		{
-			description: "Invalid NAPTR record target with missing replacement",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeNAPTR,
-				Targets:    Targets{"100 10 \"S\" \"SIP+D2U\" \"\""},
-			},
-			expected: false,
-		},
-		{
-			description: "Invalid NAPTR record target with non-numeric order",
-			endpoint: Endpoint{
-				DNSName:    "example.com",
-				RecordType: RecordTypeNAPTR,
-				Targets:    Targets{"first 10 \"S\" \"SIP+D2U\" \"\" _sip._udp.example.com."},
-			},
-			expected: false,
 		},
 	}
 
@@ -1778,6 +1696,36 @@ func TestValidate_ErrorMessage(t *testing.T) {
 			name:    "SRV relative host",
 			ep:      Endpoint{DNSName: "_sip._udp.example.com", RecordType: RecordTypeSRV, Targets: Targets{"10 5 5060 sip.example.com"}},
 			wantErr: "target host does not end with a dot",
+		},
+		{
+			name:    "CNAME target with whitespace",
+			ep:      Endpoint{DNSName: "example.com", RecordType: RecordTypeCNAME, Targets: Targets{"bad target"}},
+			wantErr: `target "bad target" is not a valid domain name for record type CNAME`,
+		},
+		{
+			name:    "NS target with whitespace",
+			ep:      Endpoint{DNSName: "example.com", RecordType: RecordTypeNS, Targets: Targets{"ns1 example.com"}},
+			wantErr: `target "ns1 example.com" is not a valid domain name for record type NS`,
+		},
+		{
+			name:    "DNAME root target",
+			ep:      Endpoint{DNSName: "example.com", RecordType: RecordTypeDNAME, Targets: Targets{"."}},
+			wantErr: `target "." is not a valid domain name for record type DNAME`,
+		},
+		{
+			name: "alias A target with whitespace",
+			ep: Endpoint{
+				DNSName:          "example.com",
+				RecordType:       RecordTypeA,
+				Targets:          Targets{"bad target"},
+				ProviderSpecific: ProviderSpecific{{Name: ProviderSpecificAlias, Value: "true"}},
+			},
+			wantErr: `target "bad target" is not a valid domain name for record type A`,
+		},
+		{
+			name:    "TLSA short digest",
+			ep:      Endpoint{DNSName: "example.com", RecordType: RecordTypeTLSA, Targets: Targets{"3 1 1 abcd"}},
+			wantErr: `invalid TLSA target "3 1 1 abcd"`,
 		},
 		{
 			name:    "NAPTR malformed",

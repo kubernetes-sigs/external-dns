@@ -306,8 +306,7 @@ See [Available Metrics](../monitoring/metrics.md) for the full list.
 
 ### Kubernetes Events for invalid endpoints
 
-Invalid endpoints — CNAME self-references, malformed MX/SRV/TLSA/NAPTR records, CNAME/NS/DNAME
-or alias targets that are not valid domain names, unsupported alias types — are silently
+Invalid endpoints (malformed targets, alias on unsupported record types) are silently
 dropped by the dedup layer with only a log warning at default log levels. Without structured
 observability, the only way to discover them is to grep logs.
 
@@ -342,7 +341,7 @@ operator's responsibility. External-dns cannot auto-correct user-defined configu
 automated correction risks removing or replacing DNS records that services depend on, making
 those services unreachable. Instead, external-dns does its best to make these problems visible
 so operators can fix them deliberately. It has no general conflict-resolution policy: it drops
-some well-known invalid records (such as CNAME self-references), but does not apply a subset,
+some well-known invalid records, but does not apply a subset,
 auto-correct arbitrary conflicts, or attempt partial best-effort behavior. Retrying the same
 request without changing the input or reconciling the external state will deterministically fail.
 
