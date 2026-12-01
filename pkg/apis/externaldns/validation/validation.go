@@ -17,6 +17,9 @@ limitations under the License.
 package validation
 
 import (
+	"fmt"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -25,8 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"sigs.k8s.io/external-dns/apis/v1alpha1"
+	"sigs.k8s.io/external-dns/internal/sets"
 	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
+	extdnshttp "sigs.k8s.io/external-dns/pkg/http"
 	"sigs.k8s.io/external-dns/source/annotations"
+	"sigs.k8s.io/external-dns/source/types"
 )
 
 // Validator validates a Config, returning any problems as a field.ErrorList.
@@ -54,6 +60,7 @@ func ValidateConfig(cfg *externaldns.Config) error {
 		validatorFunc(validatePTRConfig),
 		validatorFunc(validateNamespaces),
 		validatorFunc(validateCRDSourceGVK),
+		validatorFunc(validateWebhookSource),
 	}
 
 	var errs field.ErrorList
@@ -157,6 +164,53 @@ func validateCRDSourceGVK(cfg *externaldns.Config) field.ErrorList {
 		errs = append(errs, field.Invalid(field.NewPath("crd-source-kind"), cfg.CRDSourceKind, msg))
 	}
 	return errs
+}
+
+// validateWebhookSource enforces the v1 contract of the webhook source: plain
+// HTTP on a loopback host, one URL per webhook. Nothing authenticates the
+// caller, so a webhook reachable from the network would let any client decide
+// which records ExternalDNS manages.
+func validateWebhookSource(cfg *externaldns.Config) field.ErrorList {
+	if !slices.Contains(cfg.Sources, types.Webhook) {
+		return nil
+	}
+	path := field.NewPath("webhook-source-url")
+	if len(cfg.WebhookSourceURLs) == 0 {
+		return field.ErrorList{field.Required(path, "the webhook source needs at least one URL")}
+	}
+	var errs field.ErrorList
+	seen := sets.New[string]()
+	for i, raw := range cfg.WebhookSourceURLs {
+		u, err := url.Parse(raw)
+		switch {
+		case err != nil:
+			errs = append(errs, field.Invalid(path.Index(i), raw, err.Error()))
+			continue
+		case u.Scheme != "http":
+			errs = append(errs, field.Invalid(path.Index(i), raw, "must use the http scheme"))
+			continue
+		case !isLoopbackHost(u.Hostname()):
+			errs = append(errs, field.Invalid(path.Index(i), raw, "must point at a loopback host (localhost, 127.0.0.0/8 or ::1)"))
+			continue
+		}
+		// host:port is the webhook's identity: it labels the metrics and the
+		// resource label, so two URLs on one host would poll one webhook twice.
+		host := extdnshttp.NormalizedHost(u)
+		if seen.Has(host) {
+			errs = append(errs, field.Invalid(path.Index(i), raw, fmt.Sprintf("names the same webhook as an earlier URL (%s)", host)))
+			continue
+		}
+		seen.Insert(host)
+	}
+	return errs
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 func preValidateConfig(cfg *externaldns.Config) field.ErrorList {

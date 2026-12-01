@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,9 +39,10 @@ const testWebhookMaxBodySize = 32 << 20
 // fastWebhookBackoff keeps negotiation failures from taking seconds per test.
 func fastWebhookBackoff(t *testing.T) {
 	t.Helper()
-	orig := webhookSourceBackoff
+	orig, origFetch := webhookSourceBackoff, webhookSourceFetchBackoff
 	webhookSourceBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1.5, Steps: 3}
-	t.Cleanup(func() { webhookSourceBackoff = orig })
+	webhookSourceFetchBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1.5, Steps: 3}
+	t.Cleanup(func() { webhookSourceBackoff, webhookSourceFetchBackoff = orig, origFetch })
 }
 
 // newWebhookServer answers negotiation on "/" and delegates "/endpoints" to handler.
@@ -69,45 +71,6 @@ func newTestWebhookSource(t *testing.T, srv *httptest.Server) Source {
 	src, err := NewWebhookSource(t.Context(), []string{srv.URL}, 5*time.Second, testWebhookMaxBodySize)
 	require.NoError(t, err)
 	return src
-}
-
-func TestParseWebhookSourceURL(t *testing.T) {
-	for _, raw := range []string{
-		"http://localhost:8889",
-		"http://LOCALHOST:8889",
-		"http://localhost.:8889",
-		"http://127.0.0.1:8889",
-		"http://127.1.2.3:8889/prefix",
-		"http://[::1]:8889",
-	} {
-		_, err := parseWebhookSourceURL(raw)
-		require.NoError(t, err, raw)
-	}
-
-	for raw, want := range map[string]string{
-		"://bad":                   "invalid --webhook-source-url",
-		"https://localhost:8889":   "must use the http scheme",
-		"http://10.0.0.1:8889":     "must point at a loopback host",
-		"http://webhook.svc:8889":  "must point at a loopback host",
-		"http://[fe80::1]:8889":    "must point at a loopback host",
-		"http://localhost.io:8889": "must point at a loopback host",
-	} {
-		_, err := parseWebhookSourceURL(raw)
-		require.ErrorContains(t, err, want, raw)
-	}
-}
-
-func TestNewWebhookSource_ValidatesBeforeConnecting(t *testing.T) {
-	fastWebhookBackoff(t)
-
-	_, err := NewWebhookSource(t.Context(), nil, time.Second, testWebhookMaxBodySize)
-	require.ErrorContains(t, err, "at least one --webhook-source-url")
-
-	_, err = NewWebhookSource(t.Context(), []string{"http://localhost:8889", "http://localhost:8889/"}, time.Second, testWebhookMaxBodySize)
-	require.ErrorContains(t, err, `duplicate --webhook-source-url host "localhost:8889"`)
-
-	_, err = NewWebhookSource(t.Context(), []string{"http://localhost:8889", "https://localhost:8890"}, time.Second, testWebhookMaxBodySize)
-	require.ErrorContains(t, err, "must use the http scheme")
 }
 
 func TestNewWebhookSource_Unreachable(t *testing.T) {
@@ -230,13 +193,13 @@ func TestWebhookSource_SoftErrors(t *testing.T) {
 		handler http.HandlerFunc
 		want    string
 	}{
-		"not ready": {
+		"not ready after retries": {
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
-			want:    "not ready",
+			want:    "server error: status code 503",
 		},
-		"server error": {
+		"server error after retries": {
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
-			want:    "unexpected status code 500",
+			want:    "server error: status code 500",
 		},
 		"not found": {
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
@@ -369,6 +332,60 @@ func TestWebhookSource_MultipleWebhooks(t *testing.T) {
 	eps, err = src.Endpoints(t.Context())
 	require.ErrorIs(t, err, provider.SoftError)
 	assert.Nil(t, eps)
+}
+
+// A failing webhook does not keep the others from being queried, so their
+// request counters keep moving, and every failure is reported.
+func TestWebhookSource_QueriesEveryWebhookWhenOneFails(t *testing.T) {
+	var healthyCalls atomic.Int32
+	failing := newWebhookServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	defer failing.Close()
+	healthy := newWebhookServer(t, func(w http.ResponseWriter, r *http.Request) {
+		healthyCalls.Add(1)
+		serveEndpoints(`[]`)(w, r)
+	})
+	defer healthy.Close()
+	alsoFailing := newWebhookServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	defer alsoFailing.Close()
+	fastWebhookBackoff(t)
+	src, err := NewWebhookSource(t.Context(), []string{failing.URL, healthy.URL, alsoFailing.URL}, 5*time.Second, testWebhookMaxBodySize)
+	require.NoError(t, err)
+
+	eps, err := src.Endpoints(t.Context())
+	require.ErrorIs(t, err, provider.SoftError)
+	require.ErrorContains(t, err, "unexpected status code 404")
+	require.ErrorContains(t, err, "unexpected status code 403")
+	assert.Nil(t, eps)
+	assert.Equal(t, int32(1), healthyCalls.Load())
+}
+
+func TestWebhookSource_RetriesTransientFailure(t *testing.T) {
+	var calls atomic.Int32
+	srv := newWebhookServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		serveEndpoints(`[{"dnsName": "a.example.com", "recordType": "A", "targets": ["192.0.2.1"]}]`)(w, r)
+	})
+	defer srv.Close()
+	src := newTestWebhookSource(t, srv)
+
+	eps, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestWebhookSource_RecordTypeIsCaseInsensitive(t *testing.T) {
+	srv := newWebhookServer(t, serveEndpoints(`[{"dnsName": "a.example.com", "recordType": "aaaa", "targets": ["2001:db8::1"]}]`))
+	defer srv.Close()
+	src := newTestWebhookSource(t, srv)
+
+	eps, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	assert.Equal(t, endpoint.RecordTypeAAAA, eps[0].RecordType)
 }
 
 func TestIsWebhookSourceMediaType(t *testing.T) {

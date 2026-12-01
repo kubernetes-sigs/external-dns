@@ -53,7 +53,9 @@ containers:
 
 The source can be combined with other `--source` values, and `--webhook-source-url` can be
 repeated to poll several webhooks from one ExternalDNS. Each webhook needs its own contract port,
-because containers in a pod share one network namespace.
+because containers in a pod share one network namespace, and ExternalDNS identifies a webhook by
+its `host:port`: two URLs that differ only in their path, in the case of the host name or in an
+explicit default port are rejected as the same webhook.
 
 | Flag                             | Default                 | Description                                                            |
 |----------------------------------|-------------------------|------------------------------------------------------------------------|
@@ -67,29 +69,34 @@ Source-level flags such as `--namespace`, `--label-filter`, `--annotation-filter
 
 ## Behavior
 
-- **Start-up.** ExternalDNS validates every URL, then calls `GET /` on each webhook with the
-  `Accept` header set to the source media type and requires a matching `Content-Type`. Connection
-  errors and `5xx` responses are retried with backoff; a wrong media type or any other failure is
-  a hard error, so a misconfigured pod fails fast.
-- **Reconcile.** Each loop makes one `GET /endpoints` request per webhook. A `200` with a JSON array
-  returns those endpoints; an empty array is valid and means "no desired records".
-- **Failures are soft.** A `503` (webhook still warming up), a connection error, a timeout, any
-  other status code, a redirect, a wrong `Content-Type`, a body over the limit, or a body that does
-  not decode is reported as a soft error. ExternalDNS logs it, keeps the existing records and retries
-  on the next loop. An error is never turned into an empty list, because with `--policy=sync` an
-  empty list deletes every record the webhook owns.
+- **Start-up.** The configuration check rejects a URL that is not plain HTTP on a loopback host.
+  ExternalDNS then calls `GET /` on each webhook with the `Accept` header set to the source media
+  type and requires a matching `Content-Type`. Connection errors and `5xx` responses are retried
+  with backoff; a wrong media type or any other failure is a hard error, so a misconfigured pod
+  fails fast.
+- **Reconcile.** Each loop sends one `GET /endpoints` request to every webhook, all webhooks in
+  parallel. Connection errors and `5xx` responses are retried twice with a short backoff; each
+  attempt may take the full `--webhook-source-timeout`. A `200` with a JSON array returns those
+  endpoints; an empty array is valid and means "no desired records".
+- **Failures are soft.** A `5xx` such as `503` (webhook still warming up) or a connection error
+  that persists through the retries, a timeout, any other status code, a redirect, a wrong
+  `Content-Type`, a body over the limit, or a body that does not decode is reported as a soft
+  error. ExternalDNS logs it, keeps the existing records and retries on the next loop. An error is
+  never turned into an empty list, because with `--policy=sync` an empty list deletes every record
+  the webhook owns.
 - **All or nothing.** With several webhooks, a failure of one skips the whole iteration for every
-  source. Applying a partial result would delete the records of the webhook that failed.
+  source. Applying a partial result would delete the records of the webhook that failed. The other
+  webhooks are still queried, and the error lists every webhook that failed.
 - **Validation.** Every endpoint must carry a name without overlong labels, a record type ExternalDNS
-  knows and a TTL that is not negative. Its targets then pass the checks of the
+  knows, in any case, and a TTL that is not negative. Its targets then pass the checks of the
   [DNSEndpoint CRD source](crd.md): at least one target, a trailing dot only where the record type
   requires one, valid IP addresses for `A` and `AAAA`, well-formed `MX`, `SRV`, `NAPTR` and `PTR`
   targets. `MX` targets are normalized the same way. One invalid entry rejects the whole response:
   dropping only that entry would turn a malformed record into the deletion of its existing one at the
   next plan.
 - **Labels.** The `labels` field of the response is discarded. ExternalDNS sets the `resource`
-  label to `webhook/<host:port>` itself, so a webhook cannot impersonate another source or decide
-  conflicts in its favor.
+  label to `webhook/<host:port>` itself, with the host in lower case and the port always spelled
+  out, so a webhook cannot impersonate another source or decide conflicts in its favor.
 - **No events.** The contract has no change notifications, so a change shows up on the next
   `--interval` tick; `--events` does not react to webhook changes.
 - **No object references.** Kubernetes events are not emitted for records from a webhook, and the
@@ -134,7 +141,8 @@ Rules for authors:
 - **Report upstream failures with an error status, never with an empty list.** ExternalDNS cannot
   tell a legitimately empty list from one produced by a webhook that swallowed a failure. Operators
   should run a new webhook with `--policy=upsert-only` until they trust it.
-- Return `503` while warming up. Any `5xx` is retried at start-up and treated as a soft error later.
+- Return `503` while warming up. Any `5xx` is retried, at start-up and on each reconcile; one that
+  persists is a hard error at start-up and a soft error later.
 - Do not redirect. The client does not follow redirects and treats a `3xx` as a failure.
 - Keep the response under the configured body limit and finish writing promptly.
 - Serve `/healthz` and, optionally, `/metrics` for Kubernetes probes and monitoring on a separate

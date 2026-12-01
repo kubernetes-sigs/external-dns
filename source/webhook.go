@@ -23,10 +23,10 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -34,7 +34,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	"sigs.k8s.io/external-dns/endpoint"
-	"sigs.k8s.io/external-dns/internal/sets"
 	extdnshttp "sigs.k8s.io/external-dns/pkg/http"
 	"sigs.k8s.io/external-dns/pkg/metrics"
 	"sigs.k8s.io/external-dns/provider"
@@ -99,6 +98,10 @@ var (
 	// webhookSourceBackoff paces the start-up negotiation; a sidecar usually
 	// listens within a few seconds of the ExternalDNS container.
 	webhookSourceBackoff = wait.Backoff{Duration: 250 * time.Millisecond, Factor: 1.5, Jitter: 2, Steps: 5}
+	// webhookSourceFetchBackoff rides out a transient fault on each reconcile.
+	// Every attempt may take the full --webhook-source-timeout, so the steps
+	// stay few to keep a reconcile inside the default --interval.
+	webhookSourceFetchBackoff = wait.Backoff{Duration: 250 * time.Millisecond, Factor: 2, Jitter: 1, Steps: 3}
 )
 
 func init() {
@@ -106,30 +109,16 @@ func init() {
 	metrics.RegisterMetric.MustRegister(webhookSourceErrors)
 }
 
-// NewWebhookSource validates the URLs, negotiates the media type with every
-// webhook and returns a Source that polls all of them on each reconcile.
+// NewWebhookSource negotiates the media type with every webhook and returns a
+// Source that polls all of them on each reconcile. The URLs are checked by
+// the config validation before.
 func NewWebhookSource(ctx context.Context, urls []string, timeout time.Duration, maxBodySize int64) (Source, error) {
-	if len(urls) == 0 {
-		return nil, errors.New("webhook source: at least one --webhook-source-url is required")
-	}
-	seen := sets.New[string]()
-	parsed := make([]*url.URL, 0, len(urls))
+	webhooks := make([]*webhookClient, 0, len(urls))
 	for _, raw := range urls {
-		u, err := parseWebhookSourceURL(raw)
+		u, err := url.Parse(raw)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("webhook source: invalid --webhook-source-url %q: %w", raw, err)
 		}
-		// host:port is the webhook's identity; two URLs on one host would poll
-		// the same webhook twice and share a metric and resource label.
-		if seen.Has(u.Host) {
-			return nil, fmt.Errorf("webhook source: duplicate --webhook-source-url host %q", u.Host)
-		}
-		seen.Insert(u.Host)
-		parsed = append(parsed, u)
-	}
-
-	webhooks := make([]*webhookClient, 0, len(parsed))
-	for _, u := range parsed {
 		wc := &webhookClient{
 			client: extdnshttp.NewInstrumentedClient(&http.Client{
 				// Timeout covers the whole round trip, including reading the body.
@@ -138,7 +127,7 @@ func NewWebhookSource(ctx context.Context, urls []string, timeout time.Duration,
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			}),
 			baseURL:     u,
-			name:        u.Host,
+			name:        extdnshttp.NormalizedHost(u),
 			maxBodySize: maxBodySize,
 		}
 		if err := wc.negotiate(ctx); err != nil {
@@ -147,26 +136,6 @@ func NewWebhookSource(ctx context.Context, urls []string, timeout time.Duration,
 		webhooks = append(webhooks, wc)
 	}
 	return &webhookSource{webhooks: webhooks}, nil
-}
-
-// parseWebhookSourceURL enforces the v1 contract: plain HTTP on a loopback
-// host. Nothing authenticates the caller, so a webhook reachable from the
-// network would let any client decide which records ExternalDNS manages.
-func parseWebhookSourceURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("webhook source: invalid --webhook-source-url %q: %w", raw, err)
-	}
-	if u.Scheme != "http" {
-		return nil, fmt.Errorf("webhook source: --webhook-source-url %q must use the http scheme", raw)
-	}
-	if host := u.Hostname(); !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-		addr, err := netip.ParseAddr(host)
-		if err != nil || !addr.IsLoopback() {
-			return nil, fmt.Errorf("webhook source: --webhook-source-url %q must point at a loopback host (localhost, 127.0.0.0/8 or ::1)", raw)
-		}
-	}
-	return u, nil
 }
 
 // negotiate checks the media type once at start-up, so a URL that points at
@@ -198,19 +167,22 @@ func isWebhookSourceMediaType(contentType string) bool {
 	return mediaType == webhookSourceMediaType && params["version"] == webhookSourceMediaTypeVersion
 }
 
-// Endpoints returns the endpoints of every webhook. It fails as a whole when
-// one webhook fails: applying the others' endpoints would delete the records
-// owned by the one that is down.
+// Endpoints queries every webhook in parallel, so one slow webhook does not
+// add its latency to the others'. It fails as a whole when any webhook fails:
+// applying the others' endpoints would delete the records owned by the one
+// that is down. Every webhook is still queried, which keeps its counters moving.
 func (ws *webhookSource) Endpoints(ctx context.Context) ([]*endpoint.Endpoint, error) {
-	var result []*endpoint.Endpoint
-	for _, wc := range ws.webhooks {
-		eps, err := wc.endpoints(ctx)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, eps...)
+	results := make([][]*endpoint.Endpoint, len(ws.webhooks))
+	errs := make([]error, len(ws.webhooks))
+	var wg sync.WaitGroup
+	for i, wc := range ws.webhooks {
+		wg.Go(func() { results[i], errs[i] = wc.endpoints(ctx) })
 	}
-	return result, nil
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return slices.Concat(results...), nil
 }
 
 // AddEventHandler is a no-op: the contract has no change notifications, so a
@@ -235,15 +207,12 @@ func (wc *webhookClient) fetch(ctx context.Context) ([]*endpoint.Endpoint, error
 		return nil, err
 	}
 	req.Header.Set("Accept", webhookSourceAccept)
-	resp, err := wc.client.Do(req)
+	resp, err := extdnshttp.RequestWithRetry(wc.client, req, webhookSourceFetchBackoff)
 	if err != nil {
 		return nil, err
 	}
 	defer extdnshttp.DrainAndClose(resp.Body)
 
-	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, errors.New("webhook is not ready yet (503)")
-	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status code %d", resp.StatusCode)
 	}
@@ -252,10 +221,7 @@ func (wc *webhookClient) fetch(ctx context.Context) ([]*endpoint.Endpoint, error
 	}
 
 	var eps []*endpoint.Endpoint
-	if err := json.NewDecoder(extdnshttp.LimitBody(resp.Body, wc.maxBodySize)).Decode(&eps); err != nil {
-		if errors.Is(err, extdnshttp.ErrResponseTooLarge) {
-			return nil, fmt.Errorf("%w (--webhook-source-max-body-size)", err)
-		}
+	if err := json.NewDecoder(extdnshttp.LimitBody(resp.Body, wc.maxBodySize, "webhook-source-max-body-size")).Decode(&eps); err != nil {
 		return nil, fmt.Errorf("decoding response: %w", err)
 	}
 	// A JSON null decodes to a nil slice without error; it is not an empty list.
@@ -275,6 +241,8 @@ func (wc *webhookClient) fetch(ctx context.Context) ([]*endpoint.Endpoint, error
 		if label := endpoint.OverlongDNSLabel(ep.DNSName); label != "" {
 			return nil, fmt.Errorf("endpoint %q: label %q is longer than 63 characters", ep.DNSName, label)
 		}
+		// Record types are case-insensitive in DNS; the plan compares them as upper case.
+		ep.RecordType = strings.ToUpper(ep.RecordType)
 		if !slices.Contains(endpoint.KnownRecordTypes, ep.RecordType) {
 			return nil, fmt.Errorf("endpoint %q: unknown record type %q", ep.DNSName, ep.RecordType)
 		}

@@ -764,3 +764,39 @@ func TestValidateCRDSourceGVK(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateWebhookSource(t *testing.T) {
+	valid := [][]string{
+		{"http://localhost:8889"},
+		{"http://LOCALHOST:8889"},
+		{"http://localhost.:8889"},
+		{"http://127.1.2.3:8889/prefix"},
+		{"http://[::1]:8889"},
+		{"http://localhost:8889", "http://localhost:8890"},
+	}
+	for _, urls := range valid {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls}
+		assert.Empty(t, validateWebhookSource(cfg), urls)
+	}
+
+	invalid := map[string][]string{
+		"the webhook source needs at least one URL":       nil,
+		"missing protocol scheme":                         {"://bad"},
+		"must use the http scheme":                        {"https://localhost:8889"},
+		"must point at a loopback host":                   {"http://10.0.0.1:8889"},
+		"must point at a loopback host (":                 {"http://webhook.svc:8889"},
+		"must point at a loopback host (localhost":        {"http://localhost.io:8889"},
+		"same webhook as an earlier URL (localhost:8889)": {"http://localhost:8889", "http://LOCALHOST:8889/other"},
+		"same webhook as an earlier URL (127.0.0.1:80)":   {"http://127.0.0.1", "http://127.0.0.1:80"},
+	}
+	for want, urls := range invalid {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls}
+		errs := validateWebhookSource(cfg)
+		require.Len(t, errs, 1, urls)
+		assert.Contains(t, errs.ToAggregate().Error(), want, urls)
+	}
+
+	// Without the webhook source the flag keeps its default and is not checked.
+	cfg := &externaldns.Config{Sources: []string{"service"}, WebhookSourceURLs: []string{"https://example.com"}}
+	assert.Empty(t, validateWebhookSource(cfg))
+}

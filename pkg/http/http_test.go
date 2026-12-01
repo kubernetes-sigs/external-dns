@@ -155,3 +155,17 @@ func TestRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizedHost(t *testing.T) {
+	for raw, want := range map[string]string{
+		"http://localhost:8889":       "localhost:8889",
+		"http://LOCALHOST.:8889/a":    "localhost:8889",
+		"http://127.0.0.1":            "127.0.0.1:80",
+		"https://127.0.0.1":           "127.0.0.1:443",
+		"http://[0:0:0:0:0:0:0:1]:81": "[::1]:81",
+	} {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		assert.Equal(t, want, NormalizedHost(u), raw)
+	}
+}

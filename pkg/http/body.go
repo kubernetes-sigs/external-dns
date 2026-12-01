@@ -18,32 +18,40 @@ package http
 
 import (
 	"errors"
+	"fmt"
 	"io"
 )
 
-// ErrResponseTooLarge distinguishes an over-limit body from a malformed or
-// truncated one, which io.LimitReader would report as a plain EOF.
 // maxBytesReader is a client-side http.MaxBytesReader: it errors on the byte
 // past the limit instead of reporting EOF like io.LimitReader.
 type maxBytesReader struct {
 	r         io.Reader
 	remaining int64 // bytes still allowed; negative once the limit is passed
+	err       error
 }
 
+// ErrResponseTooLarge distinguishes an over-limit body from a malformed or
+// truncated one, which io.LimitReader would report as a plain EOF.
 var ErrResponseTooLarge = errors.New("webhook response body exceeds the configured max size")
 
 // LimitBody caps response body reads at maxBodySize, failing with
 // ErrResponseTooLarge once exceeded; a non-positive limit disables the cap.
-func LimitBody(r io.Reader, maxBodySize int64) io.Reader {
+// flag names the setting that raises the cap, since several webhook clients
+// share this reader.
+func LimitBody(r io.Reader, maxBodySize int64, flag string) io.Reader {
 	if maxBodySize <= 0 {
 		return r
 	}
-	return &maxBytesReader{r: r, remaining: maxBodySize}
+	return &maxBytesReader{
+		r:         r,
+		remaining: maxBodySize,
+		err:       fmt.Errorf("%w: %d bytes (--%s)", ErrResponseTooLarge, maxBodySize, flag),
+	}
 }
 
 func (l *maxBytesReader) Read(p []byte) (int, error) {
 	if l.remaining < 0 {
-		return 0, ErrResponseTooLarge
+		return 0, l.err
 	}
 	// Read one byte past the limit to detect an over-limit body; compare
 	// against remaining so the +1 can't overflow near math.MaxInt64.
@@ -53,7 +61,7 @@ func (l *maxBytesReader) Read(p []byte) (int, error) {
 	n, err := l.r.Read(p)
 	l.remaining -= int64(n)
 	if l.remaining < 0 {
-		return n, ErrResponseTooLarge
+		return n, l.err
 	}
 	return n, err
 }
