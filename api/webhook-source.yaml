@@ -46,13 +46,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/negotiation'
               example: {}
-        '503':
-          description: |
-            The webhook is still starting. ExternalDNS retries with backoff
-            before it gives up and exits.
         '5XX':
           description: |
-            Negotiation failed. Retried with backoff like `503`.
+            The webhook is not ready, for example `503` while it is still
+            starting. ExternalDNS retries with backoff before it gives up and
+            exits.
         default:
           description: |
             Any other status fails negotiation at once, without retry. Redirects
@@ -99,17 +97,16 @@ paths:
                   recordType: 'CNAME'
                   targets:
                     - "app.example.com.acme.example.net"
-        '503':
-          description: |
-            The webhook is not ready yet. ExternalDNS logs a soft error, keeps
-            the existing records and retries on the next loop.
         '5XX':
           description: |
-            Failed to produce the desired records. Handled like `503`.
+            The webhook cannot produce the desired records now, for example
+            `503` while it is still starting. ExternalDNS retries twice with a
+            short backoff; if the status persists, it logs a soft error, keeps
+            the existing records and retries on the next loop.
         default:
           description: |
-            Any other status is a soft error, handled like `503`. Redirects are
-            not followed, so a `3xx` is a failure too.
+            Any other status is a soft error without retry. Redirects are not
+            followed, so a `3xx` is a failure too.
 
 components:
   schemas:
