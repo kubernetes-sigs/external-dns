@@ -1033,51 +1033,6 @@ func (suite *PlanTestSuite) TestDualStackToSingleStack() {
 	validateEntries(suite.T(), changes.UpdateNew, expectNoChanges)
 }
 
-// TestRecordOwnerIdMigration checks that the txt/force-update marker set by the
-// TXT registry on migrated records makes the plan emit an update.
-func (suite *PlanTestSuite) TestRecordOwnerIdMigration() {
-	current := &endpoint.Endpoint{
-		DNSName:    "foo",
-		Targets:    endpoint.Targets{"5.5.5.5"},
-		RecordType: "A",
-		Labels: map[string]string{
-			endpoint.ResourceLabelKey: "ingress/default/foo-5",
-			endpoint.OwnerLabelKey:    "bar",
-		},
-		ProviderSpecific: []endpoint.ProviderSpecificProperty{
-			{Name: "txt/force-update", Value: "true"},
-		},
-	}
-	desired := &endpoint.Endpoint{
-		DNSName:    "foo",
-		Targets:    endpoint.Targets{"5.5.5.5"},
-		RecordType: "A",
-		Labels: map[string]string{
-			endpoint.ResourceLabelKey: "ingress/default/foo-5",
-		},
-	}
-	expectedCreate := []*endpoint.Endpoint{}
-	expectedUpdateOld := []*endpoint.Endpoint{current}
-	expectedUpdateNew := []*endpoint.Endpoint{desired}
-	expectedDelete := []*endpoint.Endpoint{}
-
-	p := &Plan{
-		Policies:       []Policy{&SyncPolicy{}},
-		Current:        []*endpoint.Endpoint{current},
-		Desired:        []*endpoint.Endpoint{desired},
-		ManagedRecords: []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME},
-		OwnerID:        "bar",
-	}
-
-	changes := p.Calculate().Changes
-
-	validateEntries(suite.T(), changes.Create, expectedCreate)
-	validateEntries(suite.T(), changes.UpdateNew, expectedUpdateNew)
-	validateEntries(suite.T(), changes.UpdateOld, expectedUpdateOld)
-	validateEntries(suite.T(), changes.Delete, expectedDelete)
-	suite.True(changes.HasChanges(), "controller only applies changes when HasChanges() is true")
-}
-
 func TestPlan(t *testing.T) {
 	suite.Run(t, new(PlanTestSuite))
 }

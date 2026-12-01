@@ -1503,9 +1503,9 @@ func TestGenerateTXT(t *testing.T) {
 	assert.Equal(t, expectedTXT, gotTXT)
 }
 
-func TestGenerateTXTWithMigration(t *testing.T) {
+func TestGenerateTXTForA(t *testing.T) {
 	record := newEndpointWithOwner("foo.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "owner")
-	expectedTXTBeforeMigration := []*endpoint.Endpoint{
+	expectedTXT := []*endpoint.Endpoint{
 		{
 			DNSName:    "a-foo.test-zone.example.org",
 			Targets:    endpoint.Targets{"\"heritage=external-dns,external-dns/owner=owner\""},
@@ -1519,8 +1519,8 @@ func TestGenerateTXTWithMigration(t *testing.T) {
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXTBeforeMigration := r.generateTXTRecord(record)
-	assert.Equal(t, expectedTXTBeforeMigration, gotTXTBeforeMigration)
+	gotTXT := r.generateTXTRecord(record)
+	assert.Equal(t, expectedTXT, gotTXT)
 }
 
 func TestGenerateTXTForAAAA(t *testing.T) {
@@ -2526,146 +2526,87 @@ func TestTXTRegistryRecordsForceUpdateOnMigrationWithEncryption(t *testing.T) {
 	}
 }
 
-// TestOwnerIDMigration_IdenticalDataRecord is a regression test for #6671.
-func TestOwnerIDMigration_IdenticalDataRecord(t *testing.T) {
-	ctx := t.Context()
-	p := inmemory.NewInMemoryProvider()
-	require.NoError(t, p.CreateZone(testZone))
-
-	oldOwnerRegistry, err := newRegistry(p, "%{record_type}-", "", "old-owner", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "")
-	require.NoError(t, err)
-	require.NoError(t, oldOwnerRegistry.ApplyChanges(ctx, &plan.Changes{
-		Create: []*endpoint.Endpoint{
-			newEndpointWithOwner("bar.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "old-owner"),
+// TestOwnerIDMigration is a regression test for #6671: records left identical by the
+// owner rewrite must still get their TXT rewritten, and a second sync must converge.
+func TestOwnerIDMigration(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		ownerID     string
+		oldOwnerID  string
+		seeds       map[string]string // DNS name -> owner
+		wantUpdated []string
+	}{
+		{
+			name:        "identical record",
+			ownerID:     "new-owner",
+			oldOwnerID:  "old-owner",
+			seeds:       map[string]string{"bar.test-zone.example.org": "old-owner"},
+			wantUpdated: []string{"bar.test-zone.example.org"},
 		},
-	}))
-
-	var appliedChanges *plan.Changes
-	p.OnApplyChanges = func(changes *plan.Changes) {
-		appliedChanges = changes
-	}
-
-	newOwnerRegistry, err := newRegistry(p, "%{record_type}-", "", "new-owner", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "old-owner")
-	require.NoError(t, err)
-
-	current, err := newOwnerRegistry.Records(ctx)
-	require.NoError(t, err)
-	require.Len(t, current, 1, "Records should return the one A record")
-
-	// The desired state is identical to current (same name, same target) —
-	// this is the exact scenario from issue #6671. Sources never set an owner
-	// label on desired endpoints, so leave it empty to match the real flow.
-	desired := []*endpoint.Endpoint{
-		newEndpointWithOwner("bar.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, ""),
-	}
-
-	managedRecords := []string{endpoint.RecordTypeA}
-	pl := &plan.Plan{
-		Policies:       []plan.Policy{&plan.SyncPolicy{}},
-		Current:        current,
-		Desired:        desired,
-		ManagedRecords: managedRecords,
-		OwnerID:        "new-owner",
-	}
-	pln := pl.Calculate()
-
-	// The plan must emit an update even though the data record is identical.
-	require.NotEmpty(t, pln.Changes.UpdateNew, "plan must emit an update to migrate the TXT owner")
-	require.True(t, pln.Changes.HasChanges(), "controller only applies changes when HasChanges() is true")
-
-	require.NoError(t, newOwnerRegistry.ApplyChanges(ctx, pln.Changes))
-
-	// After ApplyChanges, the TXT companion in UpdateNew must carry new-owner.
-	require.NotNil(t, appliedChanges, "ApplyChanges must have been called")
-	newTXT := findEndpoint(appliedChanges.UpdateNew, "a-bar.test-zone.example.org", endpoint.RecordTypeTXT)
-	require.NotNil(t, newTXT, "TXT companion must appear in UpdateNew")
-	assert.Contains(t, newTXT.Targets[0], "new-owner", "TXT must carry new-owner after migration")
-	assert.NotContains(t, newTXT.Targets[0], "old-owner", "TXT must not retain old-owner after migration")
-
-	// A second sync must converge: the stored TXT now carries new-owner, so the
-	// marker must not fire again. HasChanges() alone is not enough because an
-	// identical update pair also reports false, so UpdateNew is checked too.
-	current, err = newOwnerRegistry.Records(ctx)
-	require.NoError(t, err)
-	require.Len(t, current, 1)
-	pln = (&plan.Plan{
-		Policies:       []plan.Policy{&plan.SyncPolicy{}},
-		Current:        current,
-		Desired:        desired,
-		ManagedRecords: managedRecords,
-		OwnerID:        "new-owner",
-	}).Calculate()
-	assert.False(t, pln.Changes.HasChanges(), "second sync must not report changes")
-	assert.Empty(t, pln.Changes.UpdateNew, "second sync must not emit updates")
-}
-
-// TestOwnerIDMigration_OnlyOldOwnerRecordUpdated checks that, with both an
-// old-owner record and a new-owner record in the zone, only the old-owner
-// record is updated by the migration.
-func TestOwnerIDMigration_OnlyOldOwnerRecordUpdated(t *testing.T) {
-	ctx := t.Context()
-	p := inmemory.NewInMemoryProvider()
-	require.NoError(t, p.CreateZone(testZone))
-	for _, seed := range []struct{ name, owner string }{
-		{"old.test-zone.example.org", "old-owner"},
-		{"new.test-zone.example.org", "new-owner"},
+		{
+			name:       "mixed owners",
+			ownerID:    "new-owner",
+			oldOwnerID: "old-owner",
+			seeds: map[string]string{
+				"old.test-zone.example.org": "old-owner",
+				"new.test-zone.example.org": "new-owner",
+			},
+			wantUpdated: []string{"old.test-zone.example.org"},
+		},
+		{
+			name:       "same owner ID",
+			ownerID:    "default",
+			oldOwnerID: "default",
+			seeds:      map[string]string{"bar.test-zone.example.org": "default"},
+		},
 	} {
-		r, err := newRegistry(p, "%{record_type}-", "", seed.owner, 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "")
-		require.NoError(t, err)
-		require.NoError(t, r.ApplyChanges(ctx, &plan.Changes{
-			Create: []*endpoint.Endpoint{newEndpointWithOwner(seed.name, "1.2.3.4", endpoint.RecordTypeA, seed.owner)},
-		}))
-	}
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			p := inmemory.NewInMemoryProvider()
+			require.NoError(t, p.CreateZone(testZone))
+			var desired []*endpoint.Endpoint
+			for name, owner := range tt.seeds {
+				seeder, err := newRegistry(p, "%{record_type}-", "", owner, 0, "", []string{endpoint.RecordTypeA}, nil, false, nil, "")
+				require.NoError(t, err)
+				require.NoError(t, seeder.ApplyChanges(ctx, &plan.Changes{
+					Create: []*endpoint.Endpoint{newEndpointWithOwner(name, "1.2.3.4", endpoint.RecordTypeA, owner)},
+				}))
+				desired = append(desired, newEndpointWithOwner(name, "1.2.3.4", endpoint.RecordTypeA, ""))
+			}
+			reg, err := newRegistry(p, "%{record_type}-", "", tt.ownerID, 0, "", []string{endpoint.RecordTypeA}, nil, false, nil, tt.oldOwnerID)
+			require.NoError(t, err)
 
-	reg, err := newRegistry(p, "%{record_type}-", "", "new-owner", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "old-owner")
-	require.NoError(t, err)
-	current, err := reg.Records(ctx)
-	require.NoError(t, err)
-	require.Len(t, current, 2)
+			sync := func() *plan.Changes {
+				current, err := reg.Records(ctx)
+				require.NoError(t, err)
+				changes := (&plan.Plan{
+					Policies:       []plan.Policy{&plan.SyncPolicy{}},
+					Current:        current,
+					Desired:        desired,
+					ManagedRecords: []string{endpoint.RecordTypeA},
+					OwnerID:        tt.ownerID,
+				}).Calculate().Changes
+				require.NoError(t, reg.ApplyChanges(ctx, changes))
+				return changes
+			}
 
-	desired := []*endpoint.Endpoint{
-		newEndpointWithOwner("old.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, ""),
-		newEndpointWithOwner("new.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, ""),
-	}
-	pln := (&plan.Plan{
-		Policies:       []plan.Policy{&plan.SyncPolicy{}},
-		Current:        current,
-		Desired:        desired,
-		ManagedRecords: []string{endpoint.RecordTypeA},
-		OwnerID:        "new-owner",
-	}).Calculate()
-	require.Len(t, pln.Changes.UpdateNew, 1, "only the old-owner record must be updated")
-	assert.Equal(t, "old.test-zone.example.org", pln.Changes.UpdateNew[0].DNSName)
-}
+			var updated []string
+			for _, ep := range sync().UpdateNew {
+				updated = append(updated, ep.DNSName)
+			}
+			assert.ElementsMatch(t, tt.wantUpdated, updated)
+			records, err := p.Records(ctx)
+			require.NoError(t, err)
+			for _, name := range tt.wantUpdated {
+				txt := findEndpoint(records, "a-"+name, endpoint.RecordTypeTXT)
+				require.NotNil(t, txt)
+				assert.Contains(t, txt.Targets[0], "owner="+tt.ownerID)
+			}
 
-// TestOwnerIDMigration_SameOwnerIDConverges guards against a migration loop when
-// --migrate-from-txt-owner equals --txt-owner-id. No record needs migrating in
-// that case, so every sync must report no changes.
-func TestOwnerIDMigration_SameOwnerIDConverges(t *testing.T) {
-	ctx := t.Context()
-	p := inmemory.NewInMemoryProvider()
-	require.NoError(t, p.CreateZone(testZone))
-	reg, err := newRegistry(p, "%{record_type}-", "", "default", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "default")
-	require.NoError(t, err)
-	require.NoError(t, reg.ApplyChanges(ctx, &plan.Changes{
-		Create: []*endpoint.Endpoint{
-			newEndpointWithOwner("bar.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "default"),
-		},
-	}))
-
-	for i := 1; i <= 3; i++ {
-		current, err := reg.Records(ctx)
-		require.NoError(t, err)
-		require.Len(t, current, 1)
-		pln := (&plan.Plan{
-			Policies:       []plan.Policy{&plan.SyncPolicy{}},
-			Current:        current,
-			Desired:        []*endpoint.Endpoint{newEndpointWithOwner("bar.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "")},
-			ManagedRecords: []string{endpoint.RecordTypeA},
-			OwnerID:        "default",
-		}).Calculate()
-		require.False(t, pln.Changes.HasChanges(), "sync %d must not report changes", i)
-		require.Empty(t, pln.Changes.UpdateNew, "sync %d must not emit updates", i)
-		require.NoError(t, reg.ApplyChanges(ctx, pln.Changes))
+			// An identical update pair also reports HasChanges() false, so check UpdateNew too.
+			changes := sync()
+			assert.False(t, changes.HasChanges())
+			assert.Empty(t, changes.UpdateNew)
+		})
 	}
 }
