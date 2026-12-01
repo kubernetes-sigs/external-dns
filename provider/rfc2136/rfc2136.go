@@ -50,7 +50,7 @@ type rfc2136Provider struct {
 	nameservers     []string
 	zoneNames       []string
 	tsigKeyName     string
-	tsigSecret      string
+	tsigHMAC        tsig.HMAC
 	tsigSecretAlg   string
 	insecure        bool
 	axfrInsecure    bool
@@ -64,6 +64,10 @@ type rfc2136Provider struct {
 	krb5Username string
 	krb5Password string
 	krb5Realm    string
+	// gssKeyData negotiates a GSS-TSIG context; it defaults to KeyData.
+	gssKeyData func(nameserver string) (string, gssTsigHandle, error)
+	// gssKeys holds the GSS-TSIG keys negotiated during one List, by nameserver.
+	gssKeys map[string]*axfrKey
 
 	// only consider hosted zones managing domains ending in this suffix
 	domainFilter *endpoint.DomainFilter
@@ -105,6 +109,21 @@ type TLSConfig struct {
 type rfc2136Actions interface {
 	SendMessage(msg *dns.Msg) error
 	IncomeTransfer(m *dns.Msg, nameserver string) (env chan *dns.Envelope, err error)
+}
+
+// gssTsigHandle is the part of *gss.Client that IncomeTransfer uses.
+type gssTsigHandle interface {
+	dns.TsigProvider
+	Close() error
+}
+
+// axfrKey is the TSIG key zone transfers from one nameserver are signed with.
+type axfrKey struct {
+	name     string
+	alg      string
+	provider dns.TsigProvider
+	// handle is the GSS-TSIG context the key was negotiated in; nil for a static key.
+	handle gssTsigHandle
 }
 
 const (
@@ -192,6 +211,14 @@ func newProvider(hosts []string, port int, zoneNames []string, insecure bool, ax
 		listLastErr:           nil,
 		sendLastErr:           nil,
 	}
+	r.gssKeyData = func(nameserver string) (string, gssTsigHandle, error) {
+		keyName, handle, err := r.KeyData(nameserver)
+		// A nil *gss.Client would become a non-nil interface whose Close panics.
+		if handle == nil {
+			return keyName, nil, err
+		}
+		return keyName, handle, err
+	}
 	if actions != nil {
 		r.actions = actions
 	} else {
@@ -200,7 +227,7 @@ func newProvider(hosts []string, port int, zoneNames []string, insecure bool, ax
 
 	if !insecure {
 		r.tsigKeyName = dns.Fqdn(keyName)
-		r.tsigSecret = secret
+		r.tsigHMAC = tsig.HMAC{r.tsigKeyName: secret}
 		r.tsigSecretAlg = secretAlgChecked
 	}
 
@@ -391,28 +418,64 @@ func (r *rfc2136Provider) IncomeTransfer(m *dns.Msg, nameserver string) (chan *d
 	if err != nil {
 		return nil, fmt.Errorf("error setting up TLS: %w", err)
 	}
-	conn, err := client.Dial(nameserver)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect for transfer: %w", err)
-	}
-	if r.shouldSignAXFR() {
-		provider := tsig.HMAC{r.tsigKeyName: r.tsigSecret}
-		requestMAC, err := signAndSendAXFRRequest(conn, m, provider)
+
+	if !r.shouldSignAXFR() {
+		conn, err := client.Dial(nameserver)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to connect for transfer: %w", err)
 		}
-		return readSignedAXFR(conn, m.Id, requestMAC, provider), nil
+		t := new(dns.Transfer)
+		t.Conn = conn
+		return t.In(m, nameserver)
 	}
 
-	t := new(dns.Transfer)
-	t.Conn = conn
-	return t.In(m, nameserver)
+	key, err := r.axfrKeyFor(nameserver)
+	if err != nil {
+		return nil, err
+	}
+	release := key.release
+	if r.gssKeys != nil {
+		// List releases the keys it negotiated once every zone is listed.
+		release = func() {}
+	}
+	conn, err := client.Dial(nameserver)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("failed to connect for transfer: %w", err)
+	}
+	m.SetTsig(key.name, key.alg, clockSkew, time.Now().Unix())
+	requestMAC, err := signAndSendAXFRRequest(conn, m, key.provider)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	env := readSignedAXFR(conn, m.Id, requestMAC, key.provider)
+	// Responses are verified against the key, so release it only once the transfer is drained.
+	wrapped := make(chan *dns.Envelope)
+	go func() {
+		defer close(wrapped)
+		defer release()
+		for e := range env {
+			wrapped <- e
+		}
+	}()
+	return wrapped, nil
 }
 
 func (r *rfc2136Provider) List() ([]dns.RR, error) {
 	if !r.axfr {
 		log.Debug("axfr is disabled")
 		return make([]dns.RR, 0), nil
+	}
+
+	if r.gssTsig && r.shouldSignAXFR() {
+		r.gssKeys = make(map[string]*axfrKey)
+		defer func() {
+			for _, key := range r.gssKeys {
+				key.release()
+			}
+			r.gssKeys = nil
+		}()
 	}
 
 	records := make([]dns.RR, 0)
@@ -424,12 +487,8 @@ func (r *rfc2136Provider) List() ([]dns.RR, error) {
 			nameserver := r.getNextNameserverFor(nameserverOpList)
 			log.Debugf("Fetching records from nameserver: %s", nameserver)
 
-			// Signing strips the TSIG RR, so a reused message goes out unsigned.
 			m := new(dns.Msg)
 			m.SetAxfr(dns.Fqdn(zone))
-			if r.shouldSignAXFR() {
-				m.SetTsig(r.tsigKeyName, r.tsigSecretAlg, clockSkew, time.Now().Unix())
-			}
 
 			env, err := r.actions.IncomeTransfer(m, nameserver)
 			if err != nil {
@@ -583,6 +642,9 @@ func (r *rfc2136Provider) SendMessage(msg *dns.Msg) error {
 			if r.gssTsig {
 				keyName, handle, err := r.KeyData(nameserver)
 				if err != nil {
+					if handle != nil {
+						closeGSSContext(keyName, handle)
+					}
 					lastErr = err
 					r.sendLastErr = lastErr
 					continue
@@ -594,7 +656,7 @@ func (r *rfc2136Provider) SendMessage(msg *dns.Msg) error {
 
 				msg.SetTsig(keyName, tsig.GSS, clockSkew, time.Now().Unix())
 			} else {
-				c.TsigProvider = tsig.HMAC{r.tsigKeyName: r.tsigSecret}
+				c.TsigProvider = r.tsigHMAC
 				msg.SetTsig(r.tsigKeyName, r.tsigSecretAlg, clockSkew, time.Now().Unix())
 			}
 		}
@@ -627,9 +689,33 @@ func (r *rfc2136Provider) SendMessage(msg *dns.Msg) error {
 	return provider.NewSoftError(lastErr)
 }
 
+// axfrKeyFor returns the key zone transfers from nameserver are signed with,
+// negotiating a GSS-TSIG context when gssTsig is set. During List the context
+// is kept for its other zones, so each nameserver is negotiated with once per sync.
+func (r *rfc2136Provider) axfrKeyFor(nameserver string) (*axfrKey, error) {
+	if !r.gssTsig {
+		return &axfrKey{name: r.tsigKeyName, alg: r.tsigSecretAlg, provider: r.tsigHMAC}, nil
+	}
+	if key, ok := r.gssKeys[nameserver]; ok {
+		return key, nil
+	}
+	keyName, handle, err := r.gssKeyData(nameserver)
+	if err != nil {
+		if handle != nil {
+			closeGSSContext(keyName, handle)
+		}
+		return nil, fmt.Errorf("failed to negotiate GSS-TSIG: %w", err)
+	}
+	key := &axfrKey{name: keyName, alg: tsig.GSS, provider: handle, handle: handle}
+	if r.gssKeys != nil {
+		r.gssKeys[nameserver] = key
+	}
+	return key, nil
+}
+
 // shouldSignAXFR reports whether TSIG should be attached to zone transfers.
 func (r *rfc2136Provider) shouldSignAXFR() bool {
-	return !r.insecure && !r.gssTsig && !r.axfrInsecure
+	return !r.insecure && !r.axfrInsecure
 }
 
 func (r *rfc2136Provider) newBatchMsgs() map[string]*dns.Msg {
@@ -842,4 +928,18 @@ func makeClient(r *rfc2136Provider, nameserver string) (*dns.Client, error) {
 	}
 
 	return c, nil
+}
+
+// release deletes the key's GSS-TSIG context; a static key has nothing to release.
+func (k *axfrKey) release() {
+	if k.handle != nil {
+		closeGSSContext(k.name, k.handle)
+	}
+}
+
+// closeGSSContext deletes a GSS-TSIG context, logging when the server may still hold it.
+func closeGSSContext(keyName string, handle gssTsigHandle) {
+	if err := handle.Close(); err != nil {
+		log.Warnf("failed to delete GSS-TSIG context %q: %v", keyName, err)
+	}
 }
