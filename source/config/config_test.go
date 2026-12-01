@@ -29,6 +29,7 @@ import (
 
 	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/pkg/crd"
+	"sigs.k8s.io/external-dns/source/targetfrom"
 )
 
 func TestNewSourceConfig(t *testing.T) {
@@ -245,6 +246,64 @@ func TestConfig_CRDClients(t *testing.T) {
 		require.NoError(t, err)
 		assert.Same(t, cc, cfg.CRDClients())
 	})
+}
+
+func TestConfig_EnsureTargetFrom_InitsOnceAndCaches(t *testing.T) {
+	cfg := &Config{}
+	var calls atomic.Int32
+	sentinel := targetfrom.NewResolver(t.Context(), nil)
+	init := func() *targetfrom.Resolver {
+		calls.Add(1)
+		return sentinel
+	}
+
+	got1 := cfg.EnsureTargetFrom(init)
+	got2 := cfg.EnsureTargetFrom(func() *targetfrom.Resolver {
+		t.Fatal("init called twice")
+		return nil
+	})
+
+	assert.Same(t, sentinel, got1)
+	assert.Same(t, got1, got2)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+func TestConfig_EnsureTargetFrom_HonoursSetTargetFrom(t *testing.T) {
+	injected := targetfrom.NewResolver(t.Context(), nil)
+	cfg := &Config{}
+	cfg.SetTargetFrom(injected)
+
+	got := cfg.EnsureTargetFrom(func() *targetfrom.Resolver {
+		t.Fatal("init should be skipped when a resolver is already set")
+		return nil
+	})
+	assert.Same(t, injected, got)
+}
+
+func TestConfig_EnsureTargetFrom_ConcurrentCallersSeeSameValue(t *testing.T) {
+	cfg := &Config{}
+	var calls atomic.Int32
+	init := func() *targetfrom.Resolver {
+		calls.Add(1)
+		return targetfrom.NewResolver(t.Context(), nil)
+	}
+
+	const n = 32
+	results := make([]*targetfrom.Resolver, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := range n {
+		go func() {
+			defer wg.Done()
+			results[i] = cfg.EnsureTargetFrom(init)
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, int32(1), calls.Load(), "init must only run once")
+	for i := 1; i < n; i++ {
+		assert.Same(t, results[0], results[i])
+	}
 }
 
 func fakeCRDClient(t *testing.T) ctrlclient.Client {
