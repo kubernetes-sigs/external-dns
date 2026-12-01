@@ -52,12 +52,6 @@ type mockManagedZonesListCall struct {
 	zonesListSoftErr error
 }
 
-type mockManagedZonesGetCall struct {
-	project     string
-	managedZone string
-	zonesErr    error
-}
-
 type mockManagedZonesClient struct {
 	zonesErr      error
 	listCallCount int
@@ -107,27 +101,20 @@ func (m *mockManagedZonesListCall) Pages(_ context.Context, f func(*dns.ManagedZ
 	return f(&dns.ManagedZonesListResponse{ManagedZones: zones})
 }
 
-func (m *mockManagedZonesGetCall) Do(_ ...googleapi.CallOption) (*dns.ManagedZone, error) {
-	if m.zonesErr != nil {
-		return nil, m.zonesErr
-	}
-	if zone, ok := testZones[zoneKey(m.project, m.managedZone)]; ok {
-		return zone, nil
-	}
-	for key, zone := range testZones {
-		if strings.HasPrefix(key, m.project+"/") && fmt.Sprintf("%v", zone.Id) == m.managedZone {
-			return zone, nil
-		}
-	}
-	return nil, &googleapi.Error{Code: http.StatusNotFound}
-}
-
 func (m *mockManagedZonesClient) Create(project string, managedZone *dns.ManagedZone) managedZonesCreateCallInterface {
 	return &mockManagedZonesCreateCall{project: project, managedZone: managedZone}
 }
 
-func (m *mockManagedZonesClient) Get(project string, managedZone string) managedZonesGetCallInterface {
-	return &mockManagedZonesGetCall{project: project, managedZone: managedZone, zonesErr: m.zonesErr}
+func (m *mockManagedZonesClient) Get(_ context.Context, project string, managedZone string) (*dns.ManagedZone, error) {
+	if m.zonesErr != nil {
+		return nil, m.zonesErr
+	}
+	for key, zone := range testZones {
+		if strings.HasPrefix(key, project+"/") && fmt.Sprintf("%v", zone.Id) == managedZone {
+			return zone, nil
+		}
+	}
+	return nil, &googleapi.Error{Code: http.StatusNotFound}
 }
 
 func (m *mockManagedZonesClient) List(project string) managedZonesListCallInterface {
