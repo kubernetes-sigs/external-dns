@@ -291,9 +291,7 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 
 		if im.oldOwnerID != "" && im.oldOwnerID != im.ownerID && ep.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
 			ep.Labels[endpoint.OwnerLabelKey] = im.ownerID
-			// The owner label was rewritten above, so UpdateOld and UpdateNew would be
-			// identical and HasChanges() would drop the update. The marker makes them
-			// differ so the companion TXT record is rewritten with the new owner ID.
+			// The rewrite makes UpdateOld equal UpdateNew; force the update so the TXT gets the new owner.
 			ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 		}
 
