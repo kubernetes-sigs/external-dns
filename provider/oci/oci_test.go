@@ -409,6 +409,45 @@ func TestOCIZones(t *testing.T) {
 	}
 }
 
+func TestOCIZonesProtection(t *testing.T) {
+	for _, lookup := range []string{"list", "by ID"} {
+		t.Run(lookup, func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				isProtected *bool
+				wantZone    bool
+			}{
+				{name: "protected", isProtected: new(true)},
+				{name: "unprotected", isProtected: new(false), wantZone: true},
+				{name: "unspecified", wantZone: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					zone := testGlobalZoneSummaryFoo
+					zone.IsProtected = tc.isProtected
+					client := newMutableMockOCIDNSClient([]dns.ZoneSummary{zone, testGlobalZoneSummaryBar}, nil)
+					var zoneIDs []string
+					if lookup == "by ID" {
+						zoneIDs = []string{*zone.Id, *testGlobalZoneSummaryBar.Id}
+					}
+					ociProvider := newOCIProvider(client, endpoint.NewDomainFilter(nil), provider.NewZoneIDFilter(zoneIDs), "GLOBAL", false)
+
+					zones, err := ociProvider.zones(t.Context())
+
+					require.NoError(t, err)
+					require.Contains(t, zones, *testGlobalZoneSummaryBar.Id)
+					if tc.wantZone {
+						require.Contains(t, zones, *zone.Id)
+						require.Len(t, zones, 2)
+					} else {
+						require.NotContains(t, zones, *zone.Id)
+						require.Len(t, zones, 1)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestOCIZonesWithFullZoneIDFiltersUsesGetZone(t *testing.T) {
 	client := &mockOCIDNSClient{}
 	ociProvider := newOCIProvider(
@@ -840,6 +879,7 @@ func (c *mutableMockOCIDNSClient) GetZone(_ context.Context, request dns.GetZone
 	response.Zone = dns.Zone{
 		Id:             zone.Id,
 		Name:           zone.Name,
+		IsProtected:    zone.IsProtected,
 		Scope:          dns.ScopeGlobal,
 		ZoneType:       dns.ZoneZoneTypePrimary,
 		CompartmentId:  new(compartmentID),

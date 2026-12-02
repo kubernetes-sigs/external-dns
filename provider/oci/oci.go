@@ -363,12 +363,17 @@ func (p *OCIProvider) addPaginatedZones(ctx context.Context, zones map[string]dn
 			CompartmentId: &p.cfg.CompartmentID,
 			ZoneType:      dns.ListZonesZoneTypePrimary,
 			Scope:         dns.ListZonesScopeEnum(scope),
+			Limit:         common.Int64(100),
 			Page:          page,
 		})
 		if err != nil {
 			return provider.NewSoftErrorf("listing zones in %s: %w", p.cfg.CompartmentID, err)
 		}
 		for _, zone := range resp.Items {
+			if zone.IsProtected != nil && *zone.IsProtected {
+				log.Debugf("Skipping protected zone %q (%q)", *zone.Name, *zone.Id)
+				continue
+			}
 			if p.domainFilter.Match(*zone.Name) && p.zoneIDFilter.Match(*zone.Id) {
 				zones[*zone.Id] = zone
 				log.Debugf("Matched %q (%q)", *zone.Name, *zone.Id)
@@ -398,6 +403,10 @@ func (p *OCIProvider) addZonesByID(ctx context.Context, zones map[string]dns.Zon
 			return provider.NewSoftErrorf("getting zone %q: %w", zoneID, err)
 		}
 
+		if resp.IsProtected != nil && *resp.IsProtected {
+			log.Warnf("Skipping configured zone %q: zone is protected", zoneID)
+			continue
+		}
 		if p.zoneScope != "" && resp.Scope != dns.ScopeEnum(p.zoneScope) {
 			log.Warnf("Skipping configured zone %q: scope %q does not match configured scope %q", zoneID, resp.Scope, p.zoneScope)
 			continue
