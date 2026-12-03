@@ -499,6 +499,7 @@ func newEndpointsFromResourceRecordSet(r *route53types.ResourceRecordSet) []*end
 		aliasTarget := convertOctalToAscii(wildcardUnescape(*r.AliasTarget.DNSName))
 		ep := endpoint.
 			NewEndpointWithTTL(name, string(r.Type), ttl, aliasTarget).
+			WithProviderSpecific(providerSpecificTargetHostedZone, cleanZoneID(aws.ToString(r.AliasTarget.HostedZoneId))).
 			WithProviderSpecific(providerSpecificEvaluateTargetHealth, fmt.Sprintf("%t", r.AliasTarget.EvaluateTargetHealth)).
 			WithAliasProperty(endpoint.AliasTrue)
 		newEndpoints = append(newEndpoints, ep)
@@ -589,7 +590,39 @@ func (p *AWSProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoi
 			aliasCnameAaaaEndpoints = append(aliasCnameAaaaEndpoints, aaaa)
 		}
 	}
-	return append(endpoints, aliasCnameAaaaEndpoints...), nil
+	endpoints = append(endpoints, aliasCnameAaaaEndpoints...)
+	var zones map[string]*profiledZone
+	for _, ep := range endpoints {
+		if ep.GetAliasProperty() != endpoint.AliasTrue || len(ep.Targets) != 1 {
+			continue
+		}
+		targetZone, ok := ep.GetProviderSpecificProperty(providerSpecificTargetHostedZone)
+		if !ok {
+			continue
+		}
+		if canonical := canonicalHostedZone(ep.Targets[0]); canonical != "" {
+			if targetZone == canonical {
+				ep.DeleteProviderSpecificProperty(providerSpecificTargetHostedZone)
+			}
+			continue
+		}
+		// Records omits the annotation when it names the record's own zone, so omit it here too.
+		if zones == nil {
+			var err error
+			zones, err = p.zones(context.Background())
+			if err != nil {
+				return nil, err
+			}
+		}
+		matching := suitableZones(provider.EnsureTrailingDot(ep.DNSName), zones)
+		if sourceZone, pinned := ep.GetProviderSpecificProperty(providerSpecificHostedZoneID); pinned {
+			matching = filterZonesByID(matching, cleanZoneID(sourceZone))
+		}
+		if len(matching) == 1 && targetZone == cleanZoneID(aws.ToString(matching[0].zone.Id)) {
+			ep.DeleteProviderSpecificProperty(providerSpecificTargetHostedZone)
+		}
+	}
+	return endpoints, nil
 }
 
 func (p *AWSProvider) SupportedRecordType(recordType route53types.RRType) bool {
@@ -679,6 +712,7 @@ func (p *AWSProvider) records(ctx context.Context, zones map[string]*profiledZon
 
 	for _, z := range zones {
 		client := p.clients[z.profile]
+		sourceZoneID := cleanZoneID(aws.ToString(z.zone.Id))
 
 		paginator := route53.NewListResourceRecordSetsPaginator(client, &route53.ListResourceRecordSetsInput{
 			HostedZoneId: z.zone.Id,
@@ -696,7 +730,18 @@ func (p *AWSProvider) records(ctx context.Context, zones map[string]*profiledZon
 					continue
 				}
 
-				endpoints = append(endpoints, newEndpointsFromResourceRecordSet(&r)...)
+				for _, ep := range newEndpointsFromResourceRecordSet(&r) {
+					if actual, ok := ep.GetProviderSpecificProperty(providerSpecificTargetHostedZone); ok {
+						inferred := canonicalHostedZone(ep.Targets[0])
+						if inferred == "" {
+							inferred = sourceZoneID
+						}
+						if actual == inferred {
+							ep.DeleteProviderSpecificProperty(providerSpecificTargetHostedZone)
+						}
+					}
+					endpoints = append(endpoints, ep)
+				}
 			}
 		}
 	}
@@ -901,6 +946,9 @@ func (p *AWSProvider) adjustAliasRecord(ep *endpoint.Endpoint) {
 	if ep.RecordTTL.IsConfigured() {
 		log.Debugf("Modifying endpoint: %v, setting ttl=%v", ep, defaultTTL)
 		ep.RecordTTL = defaultTTL
+	}
+	if hostedZoneID, ok := ep.GetProviderSpecificProperty(providerSpecificTargetHostedZone); ok {
+		ep.SetProviderSpecificProperty(providerSpecificTargetHostedZone, cleanZoneID(hostedZoneID))
 	}
 
 	if enable, exists := ep.GetBoolProviderSpecificProperty(providerSpecificEvaluateTargetHealth); exists {
