@@ -335,7 +335,7 @@ func (p *OCIProvider) zones(ctx context.Context) (map[string]dns.ZoneSummary, er
 		}
 	}
 	if len(zones) == 0 {
-		log.Warnf("No zones in compartment %q match domain filters %v", p.cfg.CompartmentID, p.domainFilter)
+		log.Warnf("No eligible zones found in compartment %q", p.cfg.CompartmentID)
 	}
 	p.zoneCache.Reset(zones)
 	return zones, nil
