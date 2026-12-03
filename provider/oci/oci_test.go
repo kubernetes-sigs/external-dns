@@ -38,6 +38,7 @@ import (
 
 type mockOCIDNSClient struct {
 	listZonesCalls           int
+	listZonesRequests        []dns.ListZonesRequest
 	getZoneCalls             int
 	getZoneRequests          []dns.GetZoneRequest
 	getZoneErrors            map[string]error
@@ -112,6 +113,7 @@ func buildZoneResponseItems(scope dns.ListZonesScopeEnum, privateZones, globalZo
 
 func (c *mockOCIDNSClient) ListZones(_ context.Context, request dns.ListZonesRequest) (dns.ListZonesResponse, error) {
 	c.listZonesCalls++
+	c.listZonesRequests = append(c.listZonesRequests, request)
 	if request.Page == nil || *request.Page == "0" {
 		return dns.ListZonesResponse{
 			Items:       buildZoneResponseItems(request.Scope, []dns.ZoneSummary{testPrivateZoneSummaryBaz}, []dns.ZoneSummary{testGlobalZoneSummaryFoo}),
@@ -628,6 +630,11 @@ func TestOCIZonesWithSuffixZoneIDFilterUsesListZones(t *testing.T) {
 	require.NoError(t, err)
 	validateOCIZones(t, zones, map[string]dns.ZoneSummary{*testGlobalZoneSummaryFoo.Id: testGlobalZoneSummaryFoo})
 	require.Equal(t, 2, client.listZonesCalls)
+	require.Len(t, client.listZonesRequests, 2)
+	firstRequest := client.listZonesRequests[0]
+	require.Nil(t, firstRequest.Page)
+	require.NotNil(t, firstRequest.Limit)
+	require.Equal(t, int64(100), *firstRequest.Limit)
 	require.Zero(t, client.getZoneCalls)
 }
 
