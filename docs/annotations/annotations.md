@@ -381,6 +381,8 @@ Specifies where to get the domain for a `Route` resource. This annotation should
 If the value is `defined-hosts-only`, use only the domains from the `Route` spec.
 
 If the value is `annotation-only`, use only the domains from the `Route` annotations.
+These hostnames name DNS records rather than routed hosts, so they are published as
+written and are not narrowed to the parent listener's `hostname`.
 
 If the annotation is not present, use the domains from both the spec and annotations.
 
@@ -425,6 +427,8 @@ This is useful when your alias target is IPv4-only (i.e., it does not have an AA
 and creating an AAAA alias record would fail.
 
 Note: The `A` and `AAAA` values are currently only supported by the AWS Route53 provider — AWS-SD does not support them (see below).
+
+Annotation values are case-insensitive.
 
 #### Example: IPv4-only alias target
 

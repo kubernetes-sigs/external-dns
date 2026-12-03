@@ -289,8 +289,10 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			maps.Copy(ep.Labels, labels)
 		}
 
-		if im.oldOwnerID != "" && ep.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
+		if im.oldOwnerID != "" && im.oldOwnerID != im.ownerID && ep.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
 			ep.Labels[endpoint.OwnerLabelKey] = im.ownerID
+			// The rewrite makes UpdateOld equal UpdateNew; force the update so the TXT gets the new owner.
+			ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 		}
 
 		// TODO: remove this migration logic in some future release
@@ -407,10 +409,6 @@ func (im *TXTRegistry) txtRecordName(r *endpoint.Endpoint) (string, bool) {
 
 func (im *TXTRegistry) generateTXTRecordWithFilter(r *endpoint.Endpoint, filter func(*endpoint.Endpoint) bool) []*endpoint.Endpoint {
 	endpoints := make([]*endpoint.Endpoint, 0)
-
-	if im.oldOwnerID != "" && r.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
-		r.Labels[endpoint.OwnerLabelKey] = im.ownerID
-	}
 
 	name, ok := im.txtRecordName(r)
 	if !ok {

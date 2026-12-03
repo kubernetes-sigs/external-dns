@@ -175,14 +175,14 @@ func (cs *crdSource) validateEndpoints(dnsEndpoint *apiv1alpha1.DNSEndpoint) ([]
 // Endpoint.Validate), or Accepted would lie. Default targets apply in between.
 func (cs *crdSource) rejectionReason(ep *endpoint.Endpoint) string {
 	if len(ep.Targets) == 0 {
-		switch {
-		case ep.RecordType == endpoint.RecordTypeCNAME || ep.RecordType == endpoint.RecordTypeDNAME:
-			// MergeEndpoints drops these before the multi-source can fill them.
-			return fmt.Sprintf("no targets: a %s record needs one target", ep.RecordType)
-		case cs.defaultTargets:
+		if !cs.defaultTargets {
+			return "no targets: set targets, or start external-dns with --default-targets"
+		}
+		switch ep.RecordType {
+		case endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME:
 			return ""
 		}
-		return "no targets: set targets, or start external-dns with --default-targets"
+		return fmt.Sprintf("no targets: --default-targets does not fill %s records", ep.RecordType)
 	}
 	if cs.forceDefaultTargets {
 		return ""

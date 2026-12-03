@@ -1503,9 +1503,9 @@ func TestGenerateTXT(t *testing.T) {
 	assert.Equal(t, expectedTXT, gotTXT)
 }
 
-func TestGenerateTXTWithMigration(t *testing.T) {
+func TestGenerateTXTForA(t *testing.T) {
 	record := newEndpointWithOwner("foo.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "owner")
-	expectedTXTBeforeMigration := []*endpoint.Endpoint{
+	expectedTXT := []*endpoint.Endpoint{
 		{
 			DNSName:    "a-foo.test-zone.example.org",
 			Targets:    endpoint.Targets{"\"heritage=external-dns,external-dns/owner=owner\""},
@@ -1519,24 +1519,8 @@ func TestGenerateTXTWithMigration(t *testing.T) {
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXTBeforeMigration := r.generateTXTRecord(record)
-	assert.Equal(t, expectedTXTBeforeMigration, gotTXTBeforeMigration)
-
-	expectedTXTAfterMigration := []*endpoint.Endpoint{
-		{
-			DNSName:    "a-foo.test-zone.example.org",
-			Targets:    endpoint.Targets{"\"heritage=external-dns,external-dns/owner=foobar\""},
-			RecordType: endpoint.RecordTypeTXT,
-			Labels: map[string]string{
-				endpoint.OwnedRecordLabelKey: "foo.test-zone.example.org",
-			},
-		},
-	}
-
-	rMigrated, _ := newRegistry(p, "", "", "foobar", time.Hour, "", []string{}, []string{}, false, nil, "owner")
-	gotTXTAfterMigration := rMigrated.generateTXTRecord(record)
-	assert.Equal(t, expectedTXTAfterMigration, gotTXTAfterMigration)
-
+	gotTXT := r.generateTXTRecord(record)
+	assert.Equal(t, expectedTXT, gotTXT)
 }
 
 func TestGenerateTXTForAAAA(t *testing.T) {
@@ -2538,6 +2522,91 @@ func TestTXTRegistryRecordsForceUpdateOnMigrationWithEncryption(t *testing.T) {
 				got[ep.SetIdentifier] = ok
 			}
 			assert.Equal(t, tt.wantForce, got)
+		})
+	}
+}
+
+// TestOwnerIDMigration is a regression test for #6671: records left identical by the
+// owner rewrite must still get their TXT rewritten, and a second sync must converge.
+func TestOwnerIDMigration(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		ownerID     string
+		oldOwnerID  string
+		seeds       map[string]string // DNS name -> owner
+		wantUpdated []string
+	}{
+		{
+			name:        "identical record",
+			ownerID:     "new-owner",
+			oldOwnerID:  "old-owner",
+			seeds:       map[string]string{"bar.test-zone.example.org": "old-owner"},
+			wantUpdated: []string{"bar.test-zone.example.org"},
+		},
+		{
+			name:       "mixed owners",
+			ownerID:    "new-owner",
+			oldOwnerID: "old-owner",
+			seeds: map[string]string{
+				"old.test-zone.example.org": "old-owner",
+				"new.test-zone.example.org": "new-owner",
+			},
+			wantUpdated: []string{"old.test-zone.example.org"},
+		},
+		{
+			name:       "same owner ID",
+			ownerID:    "default",
+			oldOwnerID: "default",
+			seeds:      map[string]string{"bar.test-zone.example.org": "default"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			p := inmemory.NewInMemoryProvider()
+			require.NoError(t, p.CreateZone(testZone))
+			var desired []*endpoint.Endpoint
+			for name, owner := range tt.seeds {
+				seeder, err := newRegistry(p, "%{record_type}-", "", owner, 0, "", []string{endpoint.RecordTypeA}, nil, false, nil, "")
+				require.NoError(t, err)
+				require.NoError(t, seeder.ApplyChanges(ctx, &plan.Changes{
+					Create: []*endpoint.Endpoint{newEndpointWithOwner(name, "1.2.3.4", endpoint.RecordTypeA, owner)},
+				}))
+				desired = append(desired, newEndpointWithOwner(name, "1.2.3.4", endpoint.RecordTypeA, ""))
+			}
+			reg, err := newRegistry(p, "%{record_type}-", "", tt.ownerID, 0, "", []string{endpoint.RecordTypeA}, nil, false, nil, tt.oldOwnerID)
+			require.NoError(t, err)
+
+			sync := func() *plan.Changes {
+				current, err := reg.Records(ctx)
+				require.NoError(t, err)
+				changes := (&plan.Plan{
+					Policies:       []plan.Policy{&plan.SyncPolicy{}},
+					Current:        current,
+					Desired:        desired,
+					ManagedRecords: []string{endpoint.RecordTypeA},
+					OwnerID:        tt.ownerID,
+				}).Calculate().Changes
+				require.NoError(t, reg.ApplyChanges(ctx, changes))
+				return changes
+			}
+
+			var updated []string
+			for _, ep := range sync().UpdateNew {
+				updated = append(updated, ep.DNSName)
+			}
+			assert.ElementsMatch(t, tt.wantUpdated, updated)
+			records, err := p.Records(ctx)
+			require.NoError(t, err)
+			for _, name := range tt.wantUpdated {
+				txt := findEndpoint(records, "a-"+name, endpoint.RecordTypeTXT)
+				require.NotNil(t, txt)
+				assert.Contains(t, txt.Targets[0], "owner="+tt.ownerID)
+			}
+
+			// An identical update pair also reports HasChanges() false, so check UpdateNew too.
+			changes := sync()
+			assert.False(t, changes.HasChanges())
+			assert.Empty(t, changes.UpdateNew)
 		})
 	}
 }
