@@ -428,7 +428,9 @@ func (p *GDProvider) changeAllRecords(endpoints []gdEndpoint, zoneRecords []*gdR
 				dnsName = ""
 			}
 
-			if e.endpoint.RecordType == endpoint.RecordTypeA && (len(dnsName) == 0) {
+			// GoDaddy names every apex record "@", whatever its type. Records()
+			// already reads "@" back as the zone apex for all types.
+			if len(dnsName) == 0 {
 				dnsName = "@"
 			}
 
