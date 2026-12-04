@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"cloud.google.com/go/compute/metadata"
@@ -49,6 +50,7 @@ type managedZonesListCallInterface interface {
 
 type managedZonesServiceInterface interface {
 	Create(project string, managedzone *dns.ManagedZone) managedZonesCreateCallInterface
+	Get(ctx context.Context, project string, managedZone string) (*dns.ManagedZone, error)
 	List(project string) managedZonesListCallInterface
 }
 
@@ -107,6 +109,10 @@ func (m managedZonesService) Create(project string, managedzone *dns.ManagedZone
 	return m.service.Create(project, managedzone)
 }
 
+func (m managedZonesService) Get(ctx context.Context, project string, managedZone string) (*dns.ManagedZone, error) {
+	return m.service.Get(project, managedZone).Context(ctx).Do()
+}
+
 func (m managedZonesService) List(project string) managedZonesListCallInterface {
 	return m.service.List(project)
 }
@@ -159,8 +165,11 @@ func newProvider(ctx context.Context, project string, domainFilter *endpoint.Dom
 
 // Zones returns the list of hosted zones.
 func (p *GoogleProvider) Zones(ctx context.Context) (map[string]*dns.ManagedZone, error) {
-	zones := make(map[string]*dns.ManagedZone)
+	if p.hasOnlyNumericZoneIDs() {
+		return p.zonesByID(ctx)
+	}
 
+	zones := make(map[string]*dns.ManagedZone)
 	f := func(resp *dns.ManagedZonesListResponse) error {
 		for _, zone := range resp.ManagedZones {
 			if zone.PeeringConfig == nil {
@@ -245,6 +254,40 @@ func (p *GoogleProvider) SupportedRecordType(recordType string) bool {
 	default:
 		return provider.SupportedRecordType(recordType)
 	}
+}
+
+// hasOnlyNumericZoneIDs reports whether every zone ID filter is a numeric zone ID.
+func (p *GoogleProvider) hasOnlyNumericZoneIDs() bool {
+	if !p.zoneIDFilter.IsConfigured() {
+		return false
+	}
+	for _, zoneID := range p.zoneIDFilter.ZoneIDs {
+		if _, err := strconv.ParseUint(zoneID, 10, 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// zonesByID fetches each zone with Get, so only dns.managedZones.get is needed.
+func (p *GoogleProvider) zonesByID(ctx context.Context) (map[string]*dns.ManagedZone, error) {
+	zones := make(map[string]*dns.ManagedZone)
+	for _, zoneID := range p.zoneIDFilter.ZoneIDs {
+		zone, err := p.managedZonesClient.Get(ctx, p.project, zoneID)
+		if err != nil {
+			return nil, provider.NewSoftErrorf("failed to get zone %s: %w", zoneID, err)
+		}
+		if zone.PeeringConfig == nil && p.domainFilter.Match(zone.DnsName) && p.zoneTypeFilter.Match(zone.Visibility) {
+			zones[zone.Name] = zone
+			log.Debugf("Matched %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+		} else {
+			log.Debugf("Filtered %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+		}
+	}
+	if len(zones) == 0 {
+		log.Warnf("No zones in project %s matched zone ID filters %v and domain filters %v", p.project, p.zoneIDFilter.ZoneIDs, p.domainFilter)
+	}
+	return zones, nil
 }
 
 // newFilteredRecords returns a collection of RecordSets based on the given endpoints and domainFilter.
