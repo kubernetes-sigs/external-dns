@@ -684,6 +684,15 @@ func TestParseFlagsNamespacesFromEnv(t *testing.T) {
 	assert.Equal(t, []string{"team-a", "team-b"}, cfg.Namespaces)
 }
 
+func TestParseFlagsRecordTypes(t *testing.T) {
+	cfg := NewConfig()
+	require.NoError(t, cfg.ParseFlags([]string{"--provider=aws", "--source=service",
+		"--managed-record-types=a, CNAME", "--managed-record-types=cname,NS",
+		"--exclude-record-types=AAAA,txt"}))
+	assert.Equal(t, []string{"A", "CNAME", "NS"}, cfg.ManagedDNSRecordTypes)
+	assert.Equal(t, []string{"AAAA", "TXT"}, cfg.ExcludeDNSRecordTypes)
+}
+
 func TestPasswordsNotLogged(t *testing.T) {
 	cfg := Config{
 		PDNSAPIKey:        "pdns-api-key",
