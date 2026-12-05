@@ -742,6 +742,39 @@ func TestValidatePTRConfig(t *testing.T) {
 	})
 }
 
+func TestValidateRecordTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		managed  []string
+		excluded []string
+		wantErrs int
+	}{
+		{"defaults", []string{"A", "AAAA", "CNAME"}, nil, 0},
+		{"repeated flags", []string{"A", "CNAME"}, []string{"TXT"}, 0},
+		{"comma-separated managed", []string{"A,CNAME"}, nil, 1},
+		{"comma-separated excluded", []string{"A"}, []string{"AAAA,TXT"}, 1},
+		{"comma-separated both", []string{"A,CNAME"}, []string{"AAAA,TXT"}, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newValidConfig(t)
+			cfg.ManagedDNSRecordTypes = tt.managed
+			cfg.ExcludeDNSRecordTypes = tt.excluded
+			assert.Len(t, validateRecordTypes(cfg), tt.wantErrs)
+		})
+	}
+}
+
+func TestValidateConfigRejectsCommaSeparatedRecordTypes(t *testing.T) {
+	cfg := newValidConfig(t)
+	cfg.ManagedDNSRecordTypes = []string{"A,CNAME"}
+
+	err := ValidateConfig(cfg)
+
+	require.ErrorContains(t, err, "--managed-record-types takes one record type per value")
+	require.ErrorContains(t, err, "EXTERNAL_DNS_MANAGED_RECORD_TYPES")
+}
+
 func TestValidateCRDSourceGVK(t *testing.T) {
 	tests := []struct {
 		name       string

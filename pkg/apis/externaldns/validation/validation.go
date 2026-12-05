@@ -17,6 +17,7 @@ limitations under the License.
 package validation
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -52,6 +53,7 @@ func ValidateConfig(cfg *externaldns.Config) error {
 		validatorFunc(validateAnnotationPrefix),
 		validatorFunc(validateKubeAPILimits),
 		validatorFunc(validatePTRConfig),
+		validatorFunc(validateRecordTypes),
 		validatorFunc(validateNamespaces),
 		validatorFunc(validateCRDSourceGVK),
 	}
@@ -125,6 +127,27 @@ func validatePTRConfig(cfg *externaldns.Config) field.ErrorList {
 		return field.ErrorList{field.Invalid(field.NewPath("create-ptr"), cfg.CreatePTR, "--create-ptr requires PTR in --managed-record-types")}
 	}
 	return nil
+}
+
+// validateRecordTypes rejects comma-separated record types, which would otherwise
+// be read as one unknown type and leave the listed types silently unmanaged.
+func validateRecordTypes(cfg *externaldns.Config) field.ErrorList {
+	var errs field.ErrorList
+	errs = append(errs, rejectCommaSeparated("managed-record-types", cfg.ManagedDNSRecordTypes)...)
+	errs = append(errs, rejectCommaSeparated("exclude-record-types", cfg.ExcludeDNSRecordTypes)...)
+	return errs
+}
+
+func rejectCommaSeparated(flag string, recordTypes []string) field.ErrorList {
+	var errs field.ErrorList
+	for _, recordType := range recordTypes {
+		if strings.Contains(recordType, ",") {
+			envVar := "EXTERNAL_DNS_" + strings.ToUpper(strings.ReplaceAll(flag, "-", "_"))
+			errs = append(errs, field.Invalid(field.NewPath(flag), recordType,
+				fmt.Sprintf("--%s takes one record type per value; repeat the flag for each type, e.g. --%s=A --%s=CNAME, or put one type per line in %s", flag, flag, flag, envVar)))
+		}
+	}
+	return errs
 }
 
 // validateNamespaces rejects several --namespace values for sources watching a single one,
