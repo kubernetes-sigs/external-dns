@@ -20,6 +20,7 @@ import (
 	"context"
 	b64 "encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"time"
@@ -65,10 +66,15 @@ type TXTRegistry struct {
 	// ApplyChanges() can skip re-creating them. See the struct below for details.
 	existingTXTs *existingTXTs
 
-	// obsoleteTXTWarned dedups the legacy "cname-" alias warning to once per record per process.
-	obsoleteTXTWarned sets.Set[string]
-	// outsideZonesWarned dedups the TXT-outside-zones warning to once per TXT name per process.
-	outsideZonesWarned sets.Set[string]
+	// domainFilter is read once per sync in Records(): AWS lists its hosted zones on each GetDomainFilter() call.
+	domainFilter endpoint.DomainFilterInterface
+
+	warned onceWarner
+}
+
+// onceWarner logs each distinct message once, for warnings that would repeat on every sync.
+type onceWarner struct {
+	seen sets.Set[string]
 }
 
 // existingTXTs maps pre‑existing TXT records to the value they hold at the provider.
@@ -179,14 +185,16 @@ func newRegistry(provider provider.Provider, txtPrefix, txtSuffix, ownerID strin
 		txtEncryptAESKey:    txtEncryptAESKey,
 		oldOwnerID:          oldOwnerID,
 		existingTXTs:        newExistingTXTs(),
-		obsoleteTXTWarned:   sets.New[string](),
-		outsideZonesWarned:  sets.New[string](),
+		warned:              onceWarner{seen: sets.New[string]()},
 	}, nil
 }
 
-// GetDomainFilter returns the domain filter from the underlying provider.
+// GetDomainFilter returns the domain filter of the underlying provider, as read by the last Records() call.
 func (im *TXTRegistry) GetDomainFilter() endpoint.DomainFilterInterface {
-	return im.provider.GetDomainFilter()
+	if im.domainFilter == nil {
+		im.domainFilter = im.provider.GetDomainFilter()
+	}
+	return im.domainFilter
 }
 
 // OwnerID returns the owner identifier used to label records managed by this registry.
@@ -198,6 +206,8 @@ func (im *TXTRegistry) OwnerID() string {
 // If TXT records was created previously to indicate ownership its corresponding value
 // will be added to the endpoints Labels map
 func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
+	im.domainFilter = im.provider.GetDomainFilter()
+
 	// If we have the zones cached AND we have refreshed the cache since the
 	// last given interval, then just use the cached results. existingTXTs is left
 	// untouched so that it keeps describing the records behind that cache.
@@ -250,7 +260,6 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 		im.existingTXTs.add(record)
 	}
 
-	var zones endpoint.DomainFilterInterface
 	for _, ep := range endpoints {
 		if ep.Labels == nil {
 			ep.Labels = endpoint.NewLabels()
@@ -304,12 +313,8 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			if plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
 				// Name only: rendering the value would encrypt every owned record's labels on each call.
 				if txtName, ok := im.txtRecordName(ep); ok && !im.existingTXTs.has(txtName, ep.SetIdentifier) {
-					if zones == nil {
-						zones = im.provider.GetDomainFilter()
-					}
-					// The provider drops a TXT outside its zones, so forcing an
-					// update would repeat on every sync.
-					if !im.txtOutsideZones(zones, ep.DNSName, txtName) {
+					// The provider drops a TXT outside its zones, so a forced update would repeat on every sync.
+					if !im.txtOutsideZones(ep.DNSName, txtName) {
 						ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 					}
 				}
@@ -342,10 +347,6 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		Delete:    endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.Delete),
 	}
 
-	var zones endpoint.DomainFilterInterface
-	if len(changes.Create) > 0 {
-		zones = im.provider.GetDomainFilter()
-	}
 	for _, r := range filteredChanges.Create {
 		if r.Labels == nil {
 			r.Labels = make(map[string]string)
@@ -354,7 +355,7 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 
 		txts := im.generateTXTRecordWithFilter(r, im.existingTXTs.isAbsent)
 		for _, txt := range txts {
-			im.txtOutsideZones(zones, r.DNSName, txt.DNSName)
+			im.txtOutsideZones(r.DNSName, txt.DNSName)
 		}
 		filteredChanges.Create = append(filteredChanges.Create, txts...)
 
@@ -398,29 +399,31 @@ func (im *TXTRegistry) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpo
 	return im.provider.AdjustEndpoints(endpoints)
 }
 
-// txtOutsideZones reports whether txtName falls outside the provider zones while dnsName is inside them, and warns once per txtName.
-// The provider drops such a TXT, so the record cannot get its ownership TXT.
+func (w onceWarner) warnf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if w.seen.Has(msg) {
+		return
+	}
+	w.seen.Insert(msg)
+	log.Warn(msg)
+}
+
+// txtOutsideZones reports, and warns once, when the provider keeps dnsName but drops its ownership TXT txtName.
 // Typical case: a zone apex with the default TXT prefix.
-func (im *TXTRegistry) txtOutsideZones(zones endpoint.DomainFilterInterface, dnsName, txtName string) bool {
+func (im *TXTRegistry) txtOutsideZones(dnsName, txtName string) bool {
+	zones := im.GetDomainFilter()
 	if !zones.Match(dnsName) || zones.Match(txtName) {
 		return false
 	}
-	if !im.outsideZonesWarned.Has(txtName) {
-		im.outsideZonesWarned.Insert(txtName)
-		log.Warnf("Ownership TXT record %q for %q is outside the provider zones, so the provider cannot create it. "+
-			"For a zone apex, use a --txt-prefix with %%{record_type} that ends with a dot.", txtName, dnsName)
-	}
+	im.warned.warnf("Ownership TXT record %q for %q is outside the provider zones, so the provider cannot create it. "+
+		"For a zone apex, use a --txt-prefix with %%{record_type} that ends with a dot.", txtName, dnsName)
 	return true
 }
 
 // warnObsoleteAliasTXT logs, once per record, that a legacy "cname-" alias TXT can be removed.
 func (im *TXTRegistry) warnObsoleteAliasTXT(dnsName string) {
 	legacyName := im.mapper.ToTXTName(dnsName, endpoint.RecordTypeCNAME)
-	if im.obsoleteTXTWarned.Has(legacyName) {
-		return
-	}
-	im.obsoleteTXTWarned.Insert(legacyName)
-	log.Warnf("Obsolete legacy TXT record %q for A ALIAS %q can be removed; now using %q (see scripts/aws-cleanup-legacy-txt-records.py).",
+	im.warned.warnf("Obsolete legacy TXT record %q for A ALIAS %q can be removed; now using %q (see scripts/aws-cleanup-legacy-txt-records.py).",
 		legacyName, dnsName, im.mapper.ToTXTName(dnsName, endpoint.RecordTypeA))
 }
 

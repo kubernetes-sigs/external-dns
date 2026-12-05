@@ -55,6 +55,11 @@ type zoneFilterProvider struct {
 	*inmemory.InMemoryProvider
 }
 
+type countingFilterProvider struct {
+	zoneFilterProvider
+	calls int
+}
+
 const (
 	testZone = "test-zone.example.org"
 )
@@ -1736,11 +1741,12 @@ func (zoneFilterProvider) GetDomainFilter() endpoint.DomainFilterInterface {
 
 func TestRecordsSkipsForceUpdateForTXTOutsideZones(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		dns         string
-		forceUpdate bool
+		name             string
+		dns              string
+		forceUpdate      bool
+		expectedWarnings int
 	}{
-		{name: "apex", dns: testZone},
+		{name: "apex", dns: testZone, expectedWarnings: 1},
 		{name: "subdomain", dns: "foo." + testZone, forceUpdate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1776,7 +1782,7 @@ func TestRecordsSkipsForceUpdateForTXTOutsideZones(t *testing.T) {
 					warnings++
 				}
 			}
-			assert.Equal(t, map[bool]int{true: 0, false: 1}[tc.forceUpdate], warnings)
+			assert.Equal(t, tc.expectedWarnings, warnings)
 		})
 	}
 }
@@ -1811,6 +1817,29 @@ func TestApplyChangesWarnsTXTOutsideZones(t *testing.T) {
 				logtest.TestHelperLogNotContains(msg, hook, t)
 			}
 		})
+	}
+}
+
+func (p *countingFilterProvider) GetDomainFilter() endpoint.DomainFilterInterface {
+	p.calls++
+	return p.zoneFilterProvider.GetDomainFilter()
+}
+
+func TestDomainFilterReadOncePerSync(t *testing.T) {
+	p := inmemory.NewInMemoryProvider()
+	require.NoError(t, p.CreateZone(testZone))
+	cp := &countingFilterProvider{zoneFilterProvider: zoneFilterProvider{p}}
+	r, err := newRegistry(cp, "", "", "owner", 0, "", nil, nil, false, nil, "")
+	require.NoError(t, err)
+
+	for i := 1; i <= 2; i++ {
+		_, err := r.Records(t.Context())
+		require.NoError(t, err)
+		r.GetDomainFilter()
+		require.NoError(t, r.ApplyChanges(t.Context(), &plan.Changes{
+			Create: []*endpoint.Endpoint{newEndpointWithOwner(fmt.Sprintf("r%d.%s", i, testZone), "1.2.3.4", endpoint.RecordTypeA, "")},
+		}))
+		assert.Equal(t, i, cp.calls)
 	}
 }
 
