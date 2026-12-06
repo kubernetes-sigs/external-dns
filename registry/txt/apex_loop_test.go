@@ -1,0 +1,136 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package txt
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"sigs.k8s.io/external-dns/endpoint"
+	"sigs.k8s.io/external-dns/plan"
+	"sigs.k8s.io/external-dns/provider"
+)
+
+// apexZoneProvider models providers that only return and apply records within a hosted zone.
+type apexZoneProvider struct {
+	provider.BaseProvider
+	zones   provider.ZoneIDName
+	records map[string]*endpoint.Endpoint
+}
+
+func (p *apexZoneProvider) inZone(ep *endpoint.Endpoint) bool {
+	zoneID, _ := p.zones.FindZone(ep.DNSName)
+	return zoneID != ""
+}
+
+func (p *apexZoneProvider) Records(context.Context) ([]*endpoint.Endpoint, error) {
+	var records []*endpoint.Endpoint
+	for _, ep := range p.records {
+		if !p.inZone(ep) {
+			continue
+		}
+		copy := ep.DeepCopy()
+		copy.Labels = nil
+		copy.ProviderSpecific = nil
+		records = append(records, copy)
+	}
+	return records, nil
+}
+
+func (p *apexZoneProvider) ApplyChanges(_ context.Context, changes *plan.Changes) error {
+	for _, ep := range append(changes.Delete, changes.UpdateOld...) {
+		if p.inZone(ep) {
+			delete(p.records, apexZoneEndpointKey(ep))
+		}
+	}
+	for _, ep := range append(changes.Create, changes.UpdateNew...) {
+		if p.inZone(ep) {
+			p.records[apexZoneEndpointKey(ep)] = ep.DeepCopy()
+		}
+	}
+	return nil
+}
+
+func apexZoneEndpointKey(ep *endpoint.Endpoint) string {
+	return ep.DNSName + "/" + ep.RecordType + "/" + ep.SetIdentifier
+}
+
+func TestTXTRegistryDoesNotRepeatApexMigrationUpdate(t *testing.T) {
+	const legacyTXT = `"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/web"`
+	p := &apexZoneProvider{
+		zones:   provider.ZoneIDName{"zone": "example.org"},
+		records: make(map[string]*endpoint.Endpoint),
+	}
+	for _, ep := range []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 300, "1.2.3.4"),
+		endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeTXT, 300, legacyTXT),
+		endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 300, "1.2.3.4"),
+		endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeTXT, 300, legacyTXT),
+	} {
+		p.records[apexZoneEndpointKey(ep)] = ep.DeepCopy()
+	}
+
+	registry, err := newRegistry(p, "", "", "owner", 0, "", []string{
+		endpoint.RecordTypeA,
+		endpoint.RecordTypeAAAA,
+		endpoint.RecordTypeCNAME,
+	}, nil, false, nil, "")
+	require.NoError(t, err)
+
+	apexUpdates := 0
+	for range 3 {
+		current, err := registry.Records(t.Context())
+		require.NoError(t, err)
+		changes := (&plan.Plan{
+			Current: current,
+			Desired: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 300, "1.2.3.4"),
+				endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 300, "1.2.3.4"),
+			},
+			Policies:       []plan.Policy{&plan.SyncPolicy{}},
+			ManagedRecords: []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME},
+			OwnerID:        "owner",
+		}).Calculate().Changes
+
+		for _, ep := range changes.UpdateNew {
+			if ep.DNSName == "example.org" {
+				apexUpdates++
+			}
+		}
+		require.NoError(t, registry.ApplyChanges(t.Context(), changes))
+	}
+
+	require.Equal(t, 1, apexUpdates, "apex legacy TXT migration should be attempted once per process")
+
+	current, err := registry.Records(t.Context())
+	require.NoError(t, err)
+	changes := (&plan.Plan{
+		Current: current,
+		Desired: []*endpoint.Endpoint{
+			endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 300, "2.2.2.2"),
+			endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 300, "1.2.3.4"),
+		},
+		Policies:       []plan.Policy{&plan.SyncPolicy{}},
+		ManagedRecords: []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME},
+		OwnerID:        "owner",
+	}).Calculate().Changes
+	require.Len(t, changes.UpdateNew, 1, "target changes must still be applied after the one-time migration attempt")
+	require.NoError(t, registry.ApplyChanges(t.Context(), changes))
+	require.Equal(t, endpoint.Targets{"2.2.2.2"}, p.records[apexZoneEndpointKey(endpoint.NewEndpoint("example.org", endpoint.RecordTypeA, "2.2.2.2"))].Targets)
+}

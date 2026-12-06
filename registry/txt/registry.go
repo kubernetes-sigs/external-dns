@@ -65,6 +65,12 @@ type TXTRegistry struct {
 	// ApplyChanges() can skip re-creating them. See the struct below for details.
 	existingTXTs *existingTXTs
 
+	// migrationTXTUpdates records TXT migrations successfully attempted during
+	// this process. A provider may discard a generated TXT outside its hosted
+	// zone, so retrying the same migration every sync can rewrite the DNS record
+	// forever.
+	migrationTXTUpdates sets.Set[recordKey]
+
 	// obsoleteTXTWarned dedups the legacy "cname-" alias warning to once per record per process.
 	obsoleteTXTWarned sets.Set[string]
 }
@@ -179,6 +185,7 @@ func newRegistry(provider provider.Provider, txtPrefix, txtSuffix, ownerID strin
 		txtEncryptAESKey:    txtEncryptAESKey,
 		oldOwnerID:          oldOwnerID,
 		existingTXTs:        newExistingTXTs(),
+		migrationTXTUpdates: sets.New[recordKey](),
 		obsoleteTXTWarned:   sets.New[string](),
 	}, nil
 }
@@ -302,7 +309,10 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			if plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
 				// Name only: rendering the value would encrypt every owned record's labels on each call.
 				if txtName, ok := im.txtRecordName(ep); ok && !im.existingTXTs.has(txtName, ep.SetIdentifier) {
-					ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
+					migrationKey := recordKey{dnsName: txtName, setIdentifier: ep.SetIdentifier}
+					if !im.migrationTXTUpdates.Has(migrationKey) {
+						ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
+					}
 				}
 			}
 		}
@@ -331,6 +341,23 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		UpdateNew: endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.UpdateNew),
 		UpdateOld: endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.UpdateOld),
 		Delete:    endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.Delete),
+	}
+
+	// Track legacy TXT migrations only after the provider accepts the update.
+	// Some providers silently discard a generated TXT outside their hosted zone,
+	// while still applying the associated record update.
+	pendingMigrationTXTUpdates := sets.New[recordKey]()
+	for _, r := range filteredChanges.UpdateOld {
+		forceUpdate, ok := r.GetProviderSpecificProperty(providerSpecificForceUpdate)
+		if !ok || forceUpdate != "true" {
+			continue
+		}
+		txtName, ok := im.txtRecordName(r)
+		if !ok || im.existingTXTs.has(txtName, r.SetIdentifier) {
+			continue
+		}
+		migrationKey := recordKey{dnsName: txtName, setIdentifier: r.SetIdentifier}
+		pendingMigrationTXTUpdates.Insert(migrationKey)
 	}
 
 	for _, r := range filteredChanges.Create {
@@ -373,7 +400,21 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		}
 	}
 
-	return im.provider.ApplyChanges(ctx, filteredChanges)
+	if err := im.provider.ApplyChanges(ctx, filteredChanges); err != nil {
+		if len(pendingMigrationTXTUpdates) > 0 {
+			// The cache was updated optimistically above. Force a provider read on
+			// retry so a failed migration is not mistaken for a completed one.
+			im.recordsCache = nil
+		}
+		return err
+	}
+	if im.migrationTXTUpdates == nil && len(pendingMigrationTXTUpdates) > 0 {
+		im.migrationTXTUpdates = sets.New[recordKey]()
+	}
+	for migrationKey := range pendingMigrationTXTUpdates {
+		im.migrationTXTUpdates.Insert(migrationKey)
+	}
+	return nil
 }
 
 // AdjustEndpoints modifies the endpoints as needed by the specific provider
