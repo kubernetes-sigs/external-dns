@@ -754,13 +754,10 @@ func (r *rfc2136Provider) getNextNameserverFor(op nameserverOp) string {
 	var nameserver string
 	switch r.loadBalancingStrategy {
 	case "random":
-		for {
-			nameserver = r.nameservers[r.randGen.Intn(len(r.nameservers))]
-			// Ensure that we don't get the same nameserver as the last one
-			if nameserver != r.nameservers[*counter] {
-				break
-			}
-		}
+		// The counter records the pick so the failure warning above names the
+		// host that was actually used.
+		*counter = r.randGen.Intn(len(r.nameservers))
+		nameserver = r.nameservers[*counter]
 	case "round-robin":
 		nameserver = r.nameservers[*counter]
 		*counter = (*counter + 1) % len(r.nameservers)
