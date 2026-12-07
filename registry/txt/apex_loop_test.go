@@ -18,7 +18,9 @@ package txt
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -30,8 +32,11 @@ import (
 // apexZoneProvider models providers that only return and apply records within a hosted zone.
 type apexZoneProvider struct {
 	provider.BaseProvider
-	zones   provider.ZoneIDName
-	records map[string]*endpoint.Endpoint
+	zones           provider.ZoneIDName
+	records         map[string]*endpoint.Endpoint
+	recordsCalls    int
+	applyCalls      int
+	firstApplyError error
 }
 
 func (p *apexZoneProvider) inZone(ep *endpoint.Endpoint) bool {
@@ -40,6 +45,7 @@ func (p *apexZoneProvider) inZone(ep *endpoint.Endpoint) bool {
 }
 
 func (p *apexZoneProvider) Records(context.Context) ([]*endpoint.Endpoint, error) {
+	p.recordsCalls++
 	var records []*endpoint.Endpoint
 	for _, ep := range p.records {
 		if !p.inZone(ep) {
@@ -54,6 +60,10 @@ func (p *apexZoneProvider) Records(context.Context) ([]*endpoint.Endpoint, error
 }
 
 func (p *apexZoneProvider) ApplyChanges(_ context.Context, changes *plan.Changes) error {
+	p.applyCalls++
+	if p.applyCalls == 1 && p.firstApplyError != nil {
+		return p.firstApplyError
+	}
 	for _, ep := range append(changes.Delete, changes.UpdateOld...) {
 		if p.inZone(ep) {
 			delete(p.records, apexZoneEndpointKey(ep))
@@ -133,4 +143,54 @@ func TestTXTRegistryDoesNotRepeatApexMigrationUpdate(t *testing.T) {
 	require.Len(t, changes.UpdateNew, 1, "target changes must still be applied after the one-time migration attempt")
 	require.NoError(t, registry.ApplyChanges(t.Context(), changes))
 	require.Equal(t, endpoint.Targets{"2.2.2.2"}, p.records[apexZoneEndpointKey(endpoint.NewEndpoint("example.org", endpoint.RecordTypeA, "2.2.2.2"))].Targets)
+}
+
+func TestTXTRegistryRetriesApexMigrationAfterProviderError(t *testing.T) {
+	const legacyTXT = `"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/web"`
+	apex := endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 300, "1.2.3.4")
+	legacy := endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeTXT, 300, legacyTXT)
+	applyErr := errors.New("provider rejected the first migration attempt")
+	p := &apexZoneProvider{
+		zones: provider.ZoneIDName{"zone": "example.org"},
+		records: map[string]*endpoint.Endpoint{
+			apexZoneEndpointKey(apex):   apex,
+			apexZoneEndpointKey(legacy): legacy,
+		},
+		firstApplyError: applyErr,
+	}
+	managedRecords := []string{endpoint.RecordTypeA}
+	registry, err := newRegistry(p, "", "", "owner", time.Hour, "", managedRecords, nil, false, nil, "")
+	require.NoError(t, err)
+
+	planMigration := func() *plan.Changes {
+		t.Helper()
+		current, err := registry.Records(t.Context())
+		require.NoError(t, err)
+		changes := (&plan.Plan{
+			Current:        current,
+			Desired:        []*endpoint.Endpoint{apex.DeepCopy()},
+			Policies:       []plan.Policy{&plan.SyncPolicy{}},
+			ManagedRecords: managedRecords,
+			OwnerID:        "owner",
+		}).Calculate().Changes
+		require.Len(t, changes.UpdateOld, 1)
+		require.Len(t, changes.UpdateNew, 1)
+		return changes
+	}
+
+	changes := planMigration()
+	require.Equal(t, 1, p.recordsCalls)
+	require.NotEmpty(t, registry.recordsCache)
+	require.ErrorIs(t, registry.ApplyChanges(t.Context(), changes), applyErr)
+	require.Equal(t, 1, p.applyCalls)
+	require.Empty(t, registry.migrationTXTUpdates)
+	require.Nil(t, registry.recordsCache)
+
+	changes = planMigration()
+	require.Equal(t, 2, p.recordsCalls, "retry must read from the provider before the cache expires")
+	require.NoError(t, registry.ApplyChanges(t.Context(), changes))
+	require.Equal(t, 2, p.applyCalls)
+	txtName, ok := registry.txtRecordName(apex)
+	require.True(t, ok)
+	require.True(t, registry.migrationTXTUpdates.Has(recordKey{dnsName: txtName, setIdentifier: apex.SetIdentifier}))
 }

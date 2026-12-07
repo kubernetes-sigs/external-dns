@@ -346,6 +346,8 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 	// Track legacy TXT migrations only after the provider accepts the update.
 	// Some providers silently discard a generated TXT outside their hosted zone,
 	// while still applying the associated record update.
+	// Records marks the old endpoint. Copying ProviderSpecific from the new
+	// endpoint when generating its TXT does not carry that marker forward.
 	pendingMigrationTXTUpdates := sets.New[recordKey]()
 	for _, r := range filteredChanges.UpdateOld {
 		forceUpdate, ok := r.GetProviderSpecificProperty(providerSpecificForceUpdate)
