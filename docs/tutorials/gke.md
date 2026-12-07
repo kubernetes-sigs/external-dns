@@ -256,6 +256,8 @@ Look up a zone's numeric ID with:
 gcloud dns managed-zones describe <zone-name> --format='value(id)'
 ```
 
+A zone-level role cannot tell a missing zone from a denied one: a wrong zone ID fails with `403 Forbidden`, not `404 Not Found`.
+
 Zone names and other values keep the existing behavior: all zones are listed and matched by suffix.
 
 ### Worker Node Service Account method

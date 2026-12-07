@@ -172,15 +172,8 @@ func (p *GoogleProvider) Zones(ctx context.Context) (map[string]*dns.ManagedZone
 	zones := make(map[string]*dns.ManagedZone)
 	f := func(resp *dns.ManagedZonesListResponse) error {
 		for _, zone := range resp.ManagedZones {
-			if zone.PeeringConfig == nil {
-				if p.domainFilter.Match(zone.DnsName) && p.zoneTypeFilter.Match(zone.Visibility) && (p.zoneIDFilter.Match(fmt.Sprintf("%v", zone.Id)) || p.zoneIDFilter.Match(fmt.Sprintf("%v", zone.Name))) {
-					zones[zone.Name] = zone
-					log.Debugf("Matched %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
-				} else {
-					log.Debugf("Filtered %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
-				}
-			} else {
-				log.Debugf("Filtered peering zone %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+			if p.matchZone(zone) {
+				zones[zone.Name] = zone
 			}
 		}
 
@@ -256,6 +249,20 @@ func (p *GoogleProvider) SupportedRecordType(recordType string) bool {
 	}
 }
 
+// matchZone reports whether a zone passes the peering, domain, visibility and zone ID filters.
+func (p *GoogleProvider) matchZone(zone *dns.ManagedZone) bool {
+	if zone.PeeringConfig != nil {
+		log.Debugf("Filtered peering zone %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+		return false
+	}
+	if p.domainFilter.Match(zone.DnsName) && p.zoneTypeFilter.Match(zone.Visibility) && (p.zoneIDFilter.Match(fmt.Sprintf("%v", zone.Id)) || p.zoneIDFilter.Match(zone.Name)) {
+		log.Debugf("Matched %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+		return true
+	}
+	log.Debugf("Filtered %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
+	return false
+}
+
 // hasOnlyNumericZoneIDs reports whether every zone ID filter is a numeric zone ID.
 func (p *GoogleProvider) hasOnlyNumericZoneIDs() bool {
 	if !p.zoneIDFilter.IsConfigured() {
@@ -277,11 +284,8 @@ func (p *GoogleProvider) zonesByID(ctx context.Context) (map[string]*dns.Managed
 		if err != nil {
 			return nil, provider.NewSoftErrorf("failed to get zone %s: %w", zoneID, err)
 		}
-		if zone.PeeringConfig == nil && p.domainFilter.Match(zone.DnsName) && p.zoneTypeFilter.Match(zone.Visibility) {
+		if p.matchZone(zone) {
 			zones[zone.Name] = zone
-			log.Debugf("Matched %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
-		} else {
-			log.Debugf("Filtered %s (zone: %s) (visibility: %s)", zone.DnsName, zone.Name, zone.Visibility)
 		}
 	}
 	if len(zones) == 0 {

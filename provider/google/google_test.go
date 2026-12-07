@@ -275,7 +275,6 @@ func TestGoogleZonesVisibilityFilterPrivate(t *testing.T) {
 	})
 }
 
-// Numeric zone IDs resolve via Get, without List.
 func TestGoogleZonesNumericIDFilterUsesGet(t *testing.T) {
 	provider := newGoogleProviderZoneOverlap(t, endpoint.NewDomainFilter([]string{"cluster.local."}), provider.NewZoneIDFilter([]string{"10002", "10003"}), provider.NewZoneTypeFilter(""), []*endpoint.Endpoint{})
 
@@ -289,7 +288,6 @@ func TestGoogleZonesNumericIDFilterUsesGet(t *testing.T) {
 	assert.Equal(t, 0, provider.managedZonesClient.(*mockManagedZonesClient).listCallCount)
 }
 
-// Any non-numeric value keeps List and suffix matching for every value.
 func TestGoogleZonesMixedIDFilterUsesList(t *testing.T) {
 	provider := newGoogleProviderZoneOverlap(t, endpoint.NewDomainFilter([]string{"cluster.local."}), provider.NewZoneIDFilter([]string{"10002", "ernal-3"}), provider.NewZoneTypeFilter(""), []*endpoint.Endpoint{})
 
@@ -303,7 +301,6 @@ func TestGoogleZonesMixedIDFilterUsesList(t *testing.T) {
 	assert.Equal(t, 1, provider.managedZonesClient.(*mockManagedZonesClient).listCallCount)
 }
 
-// Numeric zone IDs still apply the domain filter.
 func TestGoogleZonesNumericIDFilterAppliesDomainFilter(t *testing.T) {
 	provider := newGoogleProviderZoneOverlap(t, endpoint.NewDomainFilter([]string{"other.local."}), provider.NewZoneIDFilter([]string{"10002"}), provider.NewZoneTypeFilter(""), []*endpoint.Endpoint{})
 
