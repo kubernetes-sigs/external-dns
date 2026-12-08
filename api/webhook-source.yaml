@@ -21,10 +21,22 @@ tags:
   - name: listing
     description: Endpoints to get the desired DNS records.
 servers:
-  - url: http://localhost:8889
+  - url: http://localhost:{port}{prefix}
     description: >-
       Loopback address of the sidecar. ExternalDNS rejects any
-      --webhook-source-url that is not plain HTTP on a loopback host.
+      --webhook-source-url that is not plain HTTP on a loopback host, and
+      any second URL with the same host and port: one webhook per port.
+      The URL may include a path prefix; ExternalDNS sends the negotiation
+      request to the URL as given and appends /endpoints to it for the
+      listing.
+    variables:
+      port:
+        default: "8889"
+      prefix:
+        default: ""
+        description: >-
+          Optional mount prefix, for example /dns when the sidecar serves
+          other routes on the same port. No trailing slash.
 paths:
   /:
     get:
