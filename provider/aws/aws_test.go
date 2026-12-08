@@ -3182,6 +3182,16 @@ func TestRequiresDeleteCreate(t *testing.T) {
 
 	assert.False(t, provider.requiresDeleteCreate(oldSetIdentifier, oldSetIdentifier), "actual and expected endpoints don't match. %+v:%+v", oldSetIdentifier, oldSetIdentifier)
 	assert.True(t, provider.requiresDeleteCreate(oldSetIdentifier, newSetIdentifier), "actual and expected endpoints don't match. %+v:%+v", oldSetIdentifier, newSetIdentifier)
+
+	// The multi-value answer property carries no value, so only its presence tells the two policies apart.
+	withMultiValue := endpoint.NewEndpointWithTTL("multi", endpoint.RecordTypeA, endpoint.TTL(defaultTTL), "8.8.8.8").WithSetIdentifier("nochange").WithProviderSpecific(providerSpecificMultiValueAnswer, "")
+	withoutMultiValue := endpoint.NewEndpointWithTTL("multi", endpoint.RecordTypeA, endpoint.TTL(defaultTTL), "8.8.8.8").WithSetIdentifier("nochange")
+	withRegion := endpoint.NewEndpointWithTTL("multi", endpoint.RecordTypeA, endpoint.TTL(defaultTTL), "8.8.8.8").WithSetIdentifier("nochange").WithProviderSpecific(providerSpecificRegion, "us-east-1")
+
+	assert.False(t, provider.requiresDeleteCreate(withMultiValue, withMultiValue), "actual and expected endpoints don't match. %+v:%+v", withMultiValue, withMultiValue)
+	assert.True(t, provider.requiresDeleteCreate(withMultiValue, withoutMultiValue), "actual and expected endpoints don't match. %+v:%+v", withMultiValue, withoutMultiValue)
+	assert.True(t, provider.requiresDeleteCreate(withoutMultiValue, withMultiValue), "actual and expected endpoints don't match. %+v:%+v", withoutMultiValue, withMultiValue)
+	assert.True(t, provider.requiresDeleteCreate(withMultiValue, withRegion), "actual and expected endpoints don't match. %+v:%+v", withMultiValue, withRegion)
 }
 
 func TestConvertOctalToAscii(t *testing.T) {
