@@ -4150,8 +4150,13 @@ func TestAWSCanonicalHostedZoneEuropeanSovereignCloud(t *testing.T) {
 
 func TestAWSCanonicalHostedZoneNotExistEuropeanSovereignCloud(t *testing.T) {
 	var buf bytes.Buffer
+	previousOutput := log.StandardLogger().Out
 	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+
 	host := "foo.elb.eusc-xx-west-9.amazonaws.eu"
-	_ = canonicalHostedZone(host)
+	zone := canonicalHostedZone(host)
+
+	assert.Empty(t, zone, "no canonical zone should be returned for an unknown region")
 	assert.Containsf(t, buf.String(), "Could not find canonical hosted zone for domain", host)
 }
