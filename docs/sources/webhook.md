@@ -29,7 +29,7 @@ let any client decide which records ExternalDNS manages.
 ```yaml
 containers:
   - name: external-dns
-    image: registry.k8s.io/external-dns/external-dns:<version> # the first release that ships the webhook source
+    image: registry.k8s.io/external-dns/external-dns:<version>
     args:
       - --source=webhook
       - --webhook-source-url=http://localhost:8889
@@ -78,22 +78,17 @@ Source-level flags such as `--namespace`, `--label-filter`, `--annotation-filter
   parallel. Connection errors and `5xx` responses are retried twice with a short backoff; each
   attempt may take the full `--webhook-source-timeout`. A `200` with a JSON array returns those
   endpoints; an empty array is valid and means "no desired records".
-- **Failures are soft.** A `5xx` such as `503` (webhook still warming up) or a connection error
-  that persists through the retries, a timeout, any other status code, a redirect, a wrong
-  `Content-Type`, a body over the limit, or a body that does not decode is reported as a soft
-  error. ExternalDNS logs it, keeps the existing records and retries on the next loop. An error is
-  never turned into an empty list, because with `--policy=sync` an empty list deletes every record
-  the webhook owns.
+- **Failures are soft.** Any `/endpoints` failure that persists through the retries is a soft
+  error: ExternalDNS logs it, keeps the existing records and retries on the next loop. It never
+  becomes an empty list, because with `--policy=sync` an empty list deletes every record the
+  webhook owns.
 - **All or nothing.** With several webhooks, a failure of one skips the whole iteration for every
   source. Applying a partial result would delete the records of the webhook that failed. The other
   webhooks are still queried, and the error lists every webhook that failed.
-- **Validation.** Every endpoint must carry a name without overlong labels, a record type ExternalDNS
-  knows, in any case, and a TTL that is not negative. Its targets then pass the checks of the
-  [DNSEndpoint CRD source](crd.md): at least one target, a trailing dot only where the record type
-  requires one, valid IP addresses for `A` and `AAAA`, well-formed `MX`, `SRV`, `NAPTR` and `PTR`
-  targets. `MX` targets are normalized the same way. One invalid entry rejects the whole response:
-  dropping only that entry would turn a malformed record into the deletion of its existing one at the
-  next plan.
+- **Validation.** Every endpoint needs a `dnsName` without overlong labels, a known record type (in
+  any case) and a non-negative TTL. Its targets pass the same checks and normalization as the
+  [DNSEndpoint CRD source](crd.md). One invalid entry rejects the whole response: dropping only that
+  entry would turn a malformed record into the deletion of its existing one at the next plan.
 - **Labels.** The `labels` field of the response is discarded. ExternalDNS sets the `resource`
   label to `webhook/<host:port>` itself, with the host in lower case and the port always spelled
   out, so a webhook cannot impersonate another source or decide conflicts in its favor.
