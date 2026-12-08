@@ -76,3 +76,33 @@ func TestApplyChangesApexRecordReplaceUsesAtPath(t *testing.T) {
 	require.NoError(t, err)
 	client.AssertExpectations(t)
 }
+
+func TestApplyChangesApexRecordDeleteUsesAtPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		recordType string
+		target     string
+	}{
+		{name: "AAAA", recordType: endpoint.RecordTypeAAAA, target: "2001:db8::1"},
+		{name: "TXT", recordType: endpoint.RecordTypeTXT, target: "\"heritage=external-dns\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newMockGoDaddyClient(t)
+			p := &GDProvider{client: client}
+
+			client.On("Get", domainsURI).Return([]gdZone{{Domain: zoneNameExampleNet}}, nil).Once()
+			client.On("Get", "/v1/domains/example.net/records").Return([]gdRecordField{
+				{Name: "@", Type: tt.recordType, TTL: defaultTTL, Data: tt.target},
+			}, nil).Once()
+			client.On("Delete", "/v1/domains/example.net/records/"+tt.recordType+"/@").Return(nil, nil).Once()
+
+			err := p.ApplyChanges(t.Context(), &plan.Changes{
+				Delete: []*endpoint.Endpoint{endpoint.NewEndpoint(zoneNameExampleNet, tt.recordType, tt.target)},
+			})
+
+			require.NoError(t, err)
+			client.AssertExpectations(t)
+		})
+	}
+}
