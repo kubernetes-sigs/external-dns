@@ -4124,3 +4124,34 @@ func TestAWSProvider_adjustEndpointAndNewAaaaIfNeeded(t *testing.T) {
 		})
 	}
 }
+
+func TestAWSCanonicalHostedZoneEuropeanSovereignCloud(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		hostname string
+		expected string
+	}{
+		{
+			name:     "application load balancer",
+			hostname: "k8s-default-app-1234567890.eusc-de-east-1.elb.amazonaws.eu",
+			expected: "Z0848868QWAJZ5VHWSVJ",
+		},
+		{
+			name:     "network load balancer",
+			hostname: "k8s-traefik-traefik-0123456789abcdef.elb.eusc-de-east-1.amazonaws.eu",
+			expected: "Z083927214YZ13IELVBCU",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, canonicalHostedZone(tc.hostname))
+		})
+	}
+}
+
+func TestAWSCanonicalHostedZoneNotExistEuropeanSovereignCloud(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	host := "foo.elb.eusc-xx-west-9.amazonaws.eu"
+	_ = canonicalHostedZone(host)
+	assert.Containsf(t, buf.String(), "Could not find canonical hosted zone for domain", host)
+}
