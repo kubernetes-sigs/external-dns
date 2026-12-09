@@ -19,9 +19,12 @@ package txt
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	log "github.com/sirupsen/logrus"
+	loghook "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 
 	"sigs.k8s.io/external-dns/endpoint"
@@ -39,11 +42,6 @@ type apexZoneProvider struct {
 	firstApplyError error
 }
 
-func (p *apexZoneProvider) inZone(ep *endpoint.Endpoint) bool {
-	zoneID, _ := p.zones.FindZone(ep.DNSName)
-	return zoneID != ""
-}
-
 func (p *apexZoneProvider) Records(context.Context) ([]*endpoint.Endpoint, error) {
 	p.recordsCalls++
 	var records []*endpoint.Endpoint
@@ -51,10 +49,10 @@ func (p *apexZoneProvider) Records(context.Context) ([]*endpoint.Endpoint, error
 		if !p.inZone(ep) {
 			continue
 		}
-		copy := ep.DeepCopy()
-		copy.Labels = nil
-		copy.ProviderSpecific = nil
-		records = append(records, copy)
+		record := ep.DeepCopy()
+		record.Labels = nil
+		record.ProviderSpecific = nil
+		records = append(records, record)
 	}
 	return records, nil
 }
@@ -77,11 +75,26 @@ func (p *apexZoneProvider) ApplyChanges(_ context.Context, changes *plan.Changes
 	return nil
 }
 
+func (p *apexZoneProvider) inZone(ep *endpoint.Endpoint) bool {
+	zoneID, _ := p.zones.FindZone(ep.DNSName)
+	return zoneID != ""
+}
+
 func apexZoneEndpointKey(ep *endpoint.Endpoint) string {
 	return ep.DNSName + "/" + ep.RecordType + "/" + ep.SetIdentifier
 }
 
 func TestTXTRegistryDoesNotRepeatApexMigrationUpdate(t *testing.T) {
+	logger := log.StandardLogger()
+	previousHooks := logger.ReplaceHooks(make(log.LevelHooks))
+	previousLevel := logger.GetLevel()
+	t.Cleanup(func() {
+		logger.ReplaceHooks(previousHooks)
+		logger.SetLevel(previousLevel)
+	})
+	logger.SetLevel(log.WarnLevel)
+	hook := loghook.NewGlobal()
+
 	const legacyTXT = `"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/web"`
 	p := &apexZoneProvider{
 		zones:   provider.ZoneIDName{"zone": "example.org"},
@@ -143,6 +156,15 @@ func TestTXTRegistryDoesNotRepeatApexMigrationUpdate(t *testing.T) {
 	require.Len(t, changes.UpdateNew, 1, "target changes must still be applied after the one-time migration attempt")
 	require.NoError(t, registry.ApplyChanges(t.Context(), changes))
 	require.Equal(t, endpoint.Targets{"2.2.2.2"}, p.records[apexZoneEndpointKey(endpoint.NewEndpoint("example.org", endpoint.RecordTypeA, "2.2.2.2"))].Targets)
+
+	var migrationWarnings []string
+	for _, entry := range hook.AllEntries() {
+		if entry.Level == log.WarnLevel && strings.Contains(entry.Message, "Suppressing retry of legacy TXT migration") {
+			migrationWarnings = append(migrationWarnings, entry.Message)
+		}
+	}
+	require.Len(t, migrationWarnings, 1)
+	require.Contains(t, migrationWarnings[0], `"a-example.org" (set identifier "")`)
 }
 
 func TestTXTRegistryRetriesApexMigrationAfterProviderError(t *testing.T) {
@@ -193,4 +215,48 @@ func TestTXTRegistryRetriesApexMigrationAfterProviderError(t *testing.T) {
 	txtName, ok := registry.txtRecordName(apex)
 	require.True(t, ok)
 	require.True(t, registry.migrationTXTUpdates.Has(recordKey{dnsName: txtName, setIdentifier: apex.SetIdentifier}))
+}
+
+func TestTXTRegistryCompletesNonApexMigration(t *testing.T) {
+	const legacyTXT = `"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/web"`
+	record := endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 300, "1.2.3.4").WithSetIdentifier("blue")
+	legacy := endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeTXT, 300, legacyTXT).WithSetIdentifier(record.SetIdentifier)
+	p := &apexZoneProvider{
+		zones: provider.ZoneIDName{"zone": "example.org"},
+		records: map[string]*endpoint.Endpoint{
+			apexZoneEndpointKey(record): record,
+			apexZoneEndpointKey(legacy): legacy,
+		},
+	}
+	managedRecords := []string{endpoint.RecordTypeA}
+	registry, err := newRegistry(p, "", "", "owner", 0, "", managedRecords, nil, false, nil, "")
+	require.NoError(t, err)
+
+	planSync := func() *plan.Changes {
+		t.Helper()
+		current, err := registry.Records(t.Context())
+		require.NoError(t, err)
+		return (&plan.Plan{
+			Current:        current,
+			Desired:        []*endpoint.Endpoint{record.DeepCopy()},
+			Policies:       []plan.Policy{&plan.SyncPolicy{}},
+			ManagedRecords: managedRecords,
+			OwnerID:        "owner",
+		}).Calculate().Changes
+	}
+
+	changes := planSync()
+	require.Len(t, changes.UpdateNew, 1)
+	require.NoError(t, registry.ApplyChanges(t.Context(), changes))
+	require.Equal(t, 1, p.applyCalls)
+	migrationKey := recordKey{dnsName: "a-www.example.org", setIdentifier: record.SetIdentifier}
+	txt := endpoint.NewEndpoint(migrationKey.dnsName, endpoint.RecordTypeTXT).WithSetIdentifier(migrationKey.setIdentifier)
+	require.Contains(t, p.records, apexZoneEndpointKey(txt), "the first apply must create the in-zone TXT")
+	require.True(t, registry.migrationTXTUpdates.Has(migrationKey))
+
+	for range 2 {
+		require.False(t, planSync().HasChanges(), "a completed migration must not force another update")
+		require.True(t, registry.existingTXTs.has(migrationKey.dnsName, migrationKey.setIdentifier))
+		require.False(t, registry.migrationTXTUpdates.Has(migrationKey), "the provider read must prune a completed migration")
+	}
 }
