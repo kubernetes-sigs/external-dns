@@ -66,11 +66,11 @@ type TXTRegistry struct {
 	// ApplyChanges() can skip re-creating them. See the struct below for details.
 	existingTXTs *existingTXTs
 
-	// migrationTXTUpdates records TXT migrations successfully attempted during
-	// this process. A provider may discard a generated TXT outside its hosted
-	// zone, so retrying the same migration every sync can rewrite the DNS record
-	// forever.
+	// A provider can accept an update but discard a TXT its domain filter did
+	// not rule out. Track accepted attempts until a provider read confirms
+	// the TXT exists or the record is gone.
 	migrationTXTUpdates sets.Set[recordKey]
+	migrationTXTWarned  sets.Set[recordKey]
 
 	// domainFilter is read once per sync in Records(): AWS lists its hosted zones on each GetDomainFilter() call.
 	domainFilter endpoint.DomainFilterInterface
@@ -192,6 +192,7 @@ func newRegistry(provider provider.Provider, txtPrefix, txtSuffix, ownerID strin
 		oldOwnerID:          oldOwnerID,
 		existingTXTs:        newExistingTXTs(),
 		migrationTXTUpdates: sets.New[recordKey](),
+		migrationTXTWarned:  sets.New[recordKey](),
 		warned:              onceWarner{seen: sets.New[string]()},
 	}, nil
 }
@@ -267,6 +268,7 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 		im.existingTXTs.add(record)
 	}
 
+	activeMigrations := sets.New[recordKey]()
 	for _, ep := range endpoints {
 		if ep.Labels == nil {
 			ep.Labels = endpoint.NewLabels()
@@ -321,11 +323,26 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 				// Name only: rendering the value would encrypt every owned record's labels on each call.
 				if txtName, ok := im.txtRecordName(ep); ok && !im.existingTXTs.has(txtName, ep.SetIdentifier) {
 					migrationKey := recordKey{dnsName: txtName, setIdentifier: ep.SetIdentifier}
-					if !im.migrationTXTUpdates.Has(migrationKey) && !im.txtOutsideZones(ep.DNSName, txtName) {
+					if im.migrationTXTUpdates.Has(migrationKey) {
+						activeMigrations.Insert(migrationKey)
+						if !im.migrationTXTWarned.Has(migrationKey) {
+							log.Warnf("Suppressing retry of legacy TXT migration for %q (set identifier %q): TXT record still missing after provider accepted the update",
+								txtName, ep.SetIdentifier)
+							im.migrationTXTWarned.Insert(migrationKey)
+						}
+					} else if !im.txtOutsideZones(ep.DNSName, txtName) {
 						ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 					}
 				}
 			}
+		}
+	}
+
+	// Only a fresh provider read can confirm migration completion or deletion.
+	for key := range im.migrationTXTUpdates {
+		if !activeMigrations.Has(key) {
+			im.migrationTXTUpdates.Delete(key)
+			im.migrationTXTWarned.Delete(key)
 		}
 	}
 
