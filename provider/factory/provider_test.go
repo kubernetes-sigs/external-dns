@@ -19,6 +19,8 @@ package factory
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -163,4 +165,27 @@ func TestSelectProvider_Webhook(t *testing.T) {
 	p, err := Select(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	require.NotNil(t, p)
+}
+
+func TestSelectProvider_AlibabaCloudRRSA(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "rrsa-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("test-oidc-jwt"), 0o600))
+
+	t.Setenv("ALIBABA_CLOUD_ECS_METADATA_DISABLED", "true")
+	t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123456:role/external-dns")
+	t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123456:oidc-provider/ack-rrsa-cluster")
+	t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+	t.Setenv("ALIBABA_CLOUD_STS_REGION", "cn-hangzhou")
+
+	cfg := &externaldns.Config{
+		Provider:               externaldns.ProviderAlibabaCloud,
+		AlibabaCloudConfigFile: "",
+		AlibabaCloudZoneType:   "public",
+	}
+	p, err := Select(t.Context(), cfg, endpoint.NewDomainFilter([]string{"example.com"}))
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	mw, ok := p.(*AliasNormalizingMiddleware)
+	require.True(t, ok)
+	assert.Equal(t, "*alibabacloud.AlibabaCloudProvider", reflect.TypeOf(mw.Provider).String())
 }
