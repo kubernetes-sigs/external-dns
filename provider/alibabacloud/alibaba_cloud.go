@@ -19,6 +19,7 @@ package alibabacloud
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -27,6 +28,8 @@ import (
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/alidns"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/pvtz"
+	"github.com/denverdino/aliyungo/metadata"
+	"github.com/goccy/go-yaml"
 	log "github.com/sirupsen/logrus"
 
 	"sigs.k8s.io/external-dns/endpoint"
@@ -72,16 +75,10 @@ type AlibabaCloudProvider struct {
 }
 
 type alibabaCloudConfig struct {
-	RegionID        string `json:"regionId"                  yaml:"regionId"`
-	AccessKeyID     string `json:"accessKeyId"               yaml:"accessKeyId"`
-	AccessKeySecret string `json:"accessKeySecret"           yaml:"accessKeySecret"`
-	SecurityToken   string `json:"securityToken,omitempty"   yaml:"securityToken,omitempty"`
-	RoleARN         string `json:"roleArn,omitempty"         yaml:"roleArn,omitempty"`
-	OIDCProviderARN string `json:"oidcProviderArn,omitempty" yaml:"oidcProviderArn,omitempty"`
-	OIDCTokenFile   string `json:"oidcTokenFile,omitempty"   yaml:"oidcTokenFile,omitempty"`
-	RoleSessionName string `json:"roleSessionName,omitempty" yaml:"roleSessionName,omitempty"`
-	STSEndpoint     string `json:"stsEndpoint,omitempty"     yaml:"stsEndpoint,omitempty"`
-	VPCID           string `json:"vpcId"                     yaml:"vpcId"`
+	RegionID        string `json:"regionId"        yaml:"regionId"`
+	AccessKeyID     string `json:"accessKeyId"     yaml:"accessKeyId"`
+	AccessKeySecret string `json:"accessKeySecret" yaml:"accessKeySecret"`
+	VPCID           string `json:"vpcId"           yaml:"vpcId"`
 }
 
 type alibabaPrivateZone struct {
@@ -96,44 +93,64 @@ const (
 	nullHostAlibabaCloud                    = "@"
 	pVTZDoamin                              = "pvtz.aliyuncs.com"
 	defaultAlibabaCloudRequestScheme        = "https"
+	defaultPvtzRegionID                     = "cn-hangzhou"
+	privateZoneType                         = "private"
 )
 
 // New creates an Alibaba Cloud provider from the given configuration.
-func New(ctx context.Context, cfg *externaldns.Config, domainFilter *endpoint.DomainFilter) (provider.Provider, error) {
-	return newProvider(ctx, cfg.AlibabaCloudConfigFile, domainFilter, provider.NewZoneIDFilter(cfg.ZoneIDFilter), cfg.AlibabaCloudZoneType, cfg.DryRun)
+func New(_ context.Context, cfg *externaldns.Config, domainFilter *endpoint.DomainFilter) (provider.Provider, error) {
+	return newProvider(cfg.AlibabaCloudConfigFile, domainFilter, provider.NewZoneIDFilter(cfg.ZoneIDFilter), cfg.AlibabaCloudZoneType, cfg.DryRun)
 }
 
-func newProvider(ctx context.Context, configFile string, domainFilter *endpoint.DomainFilter, zoneIDFilter provider.ZoneIDFilter, zoneType string, dryRun bool) (*AlibabaCloudProvider, error) {
-	return newProviderWithMetadata(ctx, configFile, domainFilter, zoneIDFilter, zoneType, dryRun, newECSMetadataClient(""))
-}
-
-func newProviderWithMetadata(
-	ctx context.Context,
-	configFile string,
-	domainFilter *endpoint.DomainFilter,
-	zoneIDFilter provider.ZoneIDFilter,
-	zoneType string,
-	dryRun bool,
-	meta *ecsMetadataClient,
-) (*AlibabaCloudProvider, error) {
-	cfg, err := loadConfig(ctx, configFile, zoneType, meta)
-	if err != nil {
-		return nil, err
+func newProvider(configFile string, domainFilter *endpoint.DomainFilter, zoneIDFilter provider.ZoneIDFilter, zoneType string, dryRun bool) (*AlibabaCloudProvider, error) {
+	cfg := alibabaCloudConfig{}
+	if configFile != "" {
+		contents, err := os.ReadFile(configFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read Alibaba Cloud config file '%s': %w", configFile, err)
+		}
+		if err := yaml.Unmarshal(contents, &cfg); err != nil {
+			return nil, fmt.Errorf("failed to parse Alibaba Cloud config file '%s': %w", configFile, err)
+		}
+	} else {
+		var err error
+		cfg, err = getCloudConfigFromMetadata(zoneType == privateZoneType)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	credProvider, err := buildCredentialsProvider(cfg)
-	if err != nil {
-		return nil, err
+	var dnsClient AlibabaCloudDNSAPI
+	var pvtzClient AlibabaCloudPrivateZoneAPI
+	var err error
+	if cfg.AccessKeyID != "" {
+		dnsClient, err = alidns.NewClientWithAccessKey(
+			cfg.RegionID,
+			cfg.AccessKeyID,
+			cfg.AccessKeySecret,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
+		}
+		pvtzClient, err = pvtz.NewClientWithAccessKey(
+			defaultPvtzRegionID,
+			cfg.AccessKeyID,
+			cfg.AccessKeySecret,
+		)
+	} else {
+		// Passing a nil credential uses alibaba-cloud-sdk-go's built-in
+		// DefaultCredentialsProvider chain (env, OIDC/RRSA, profiles, ECS RAM role, URI).
+		sdkCfg := sdk.NewConfig()
+		dnsClient, err = alidns.NewClientWithOptions(cfg.RegionID, sdkCfg, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
+		}
+		pvtzRegionID := cfg.RegionID
+		if pvtzRegionID == "" {
+			pvtzRegionID = defaultPvtzRegionID
+		}
+		pvtzClient, err = pvtz.NewClientWithOptions(pvtzRegionID, sdkCfg, nil)
 	}
-	lockedCreds := newLockedCredentialsProvider(credProvider)
-
-	dnsClient, err := alidns.NewClientWithOptions(cfg.RegionID, sdk.NewConfig(), lockedCreds)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
-	}
-
-	pvtzRegionID := firstNonEmpty(cfg.RegionID, defaultPvtzRegionID)
-	pvtzClient, err := pvtz.NewClientWithOptions(pvtzRegionID, sdk.NewConfig(), lockedCreds)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Alibaba Cloud PrivateZone client: %w", err)
 	}
@@ -147,6 +164,36 @@ func newProviderWithMetadata(
 		pvtzClient:   pvtzClient,
 		privateZone:  zoneType == privateZoneType,
 	}, nil
+}
+
+func getCloudConfigFromMetadata(needVPC bool) (alibabaCloudConfig, error) {
+	cfg := alibabaCloudConfig{
+		RegionID: os.Getenv("ALIBABA_CLOUD_REGION_ID"),
+		VPCID:    os.Getenv("ALIBABA_CLOUD_VPC_ID"),
+	}
+	if cfg.RegionID == "" {
+		cfg.RegionID = os.Getenv("ALIBABA_CLOUD_STS_REGION")
+	}
+	if cfg.RegionID != "" && (!needVPC || cfg.VPCID != "") {
+		return cfg, nil
+	}
+
+	m := metadata.NewMetaData(nil)
+	if needVPC && cfg.VPCID == "" {
+		vpcID, err := m.VpcID()
+		if err != nil {
+			return cfg, fmt.Errorf("failed to get VPC ID from Metadata Service: %w", err)
+		}
+		cfg.VPCID = vpcID
+	}
+	if cfg.RegionID == "" {
+		regionID, err := m.Region()
+		if err != nil {
+			return cfg, fmt.Errorf("failed to get Region ID from Metadata Service: %w", err)
+		}
+		cfg.RegionID = regionID
+	}
+	return cfg, nil
 }
 
 // Records gets the current records.

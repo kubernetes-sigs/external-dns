@@ -25,6 +25,7 @@ require (
 	// pinned: v7.8.0 dropped the dns.RecordResponseUnion discriminator, losing MX priority and SRV data
 	// See https://github.com/cloudflare/cloudflare-go/issues/4300
 	github.com/cloudflare/cloudflare-go/v7 v7.7.0
+	github.com/denverdino/aliyungo v0.0.0-20230411124812-ab98a9173ace
 	github.com/dnsimple/dnsimple-go v1.7.0
 	github.com/emissary-ingress/emissary/v3 v3.10.0
 	github.com/exoscale/egoscale/v3 v3.1.66

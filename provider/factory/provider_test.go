@@ -171,7 +171,6 @@ func TestSelectProvider_AlibabaCloudRRSA(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "rrsa-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("test-oidc-jwt"), 0o600))
 
-	t.Setenv("ALIBABA_CLOUD_ECS_METADATA_DISABLED", "true")
 	t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123456:role/external-dns")
 	t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123456:oidc-provider/ack-rrsa-cluster")
 	t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)

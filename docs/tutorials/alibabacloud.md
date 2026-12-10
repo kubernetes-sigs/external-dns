@@ -69,27 +69,29 @@ This tutorial describes how to setup ExternalDNS for usage within a Kubernetes c
 
 When running on Alibaba Cloud, you can grant the above permissions to ExternalDNS using
 **RRSA (RAM Roles for Service Accounts)** (recommended on ACK), a configuration file,
-environment variables, or an ECS worker node RAM instance role (both IMDSv2 and IMDSv1 are supported).
+environment variables, or an ECS worker node RAM instance role.
 
 ## Authentication
 
-ExternalDNS resolves Alibaba Cloud credentials in the following order:
+When `accessKeyId` is set in `--alibaba-cloud-config-file`, ExternalDNS authenticates with the
+static AccessKey pair from that file. Otherwise (when `--alibaba-cloud-config-file=""` is set, or
+when the configuration file only specifies `regionId` / `vpcId`), ExternalDNS delegates
+authentication to the Alibaba Cloud Go SDK default credential chain:
 
-1. **Configuration file (`--alibaba-cloud-config-file`)** — static `accessKeyId` / `accessKeySecret`
-   (optionally with `securityToken` or `roleArn`), or OIDC fields (`roleArn`, `oidcProviderArn`, `oidcTokenFile`).
-   You may also provide a configuration file containing only `regionId` and `vpcId` while delegating
-   authentication to RRSA or environment variables.
-2. **Environment variables** — `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET`
-   (optionally with `ALIBABA_CLOUD_SECURITY_TOKEN` or `ALIBABA_CLOUD_ROLE_ARN`).
-3. **RRSA / OIDC (`AssumeRoleWithOIDC`)** — `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`,
+1. **Environment variables** — `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET`
+   (optionally `ALIBABA_CLOUD_SECURITY_TOKEN`).
+2. **RRSA / OIDC (`AssumeRoleWithOIDC`)** — `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`,
    and `ALIBABA_CLOUD_OIDC_TOKEN_FILE` (automatically injected by `ack-pod-identity-webhook` or configured
    manually with a projected service account token volume).
-4. **Credentials URI** — `ALIBABA_CLOUD_CREDENTIALS_URI`.
-5. **ECS instance RAM role** — fetched from the ECS Instance Metadata Service (`100.100.100.200`)
-   using IMDSv2 with fallback to IMDSv1 when `--alibaba-cloud-config-file=""` is set.
+3. **CLI / credentials profile** — `~/.aliyun/config.json` or `~/.alibabacloud/credentials`.
+4. **ECS instance RAM role** — fetched and refreshed automatically by the SDK from the ECS Instance
+   Metadata Service (`100.100.100.200`).
+5. **Credentials URI** — `ALIBABA_CLOUD_CREDENTIALS_URI`.
 
-When `--alibaba-cloud-zone-type=private` is used and `vpcId` is not set in the configuration file,
-ExternalDNS resolves the VPC ID from `ALIBABA_CLOUD_VPC_ID` or the ECS Instance Metadata Service.
+When `--alibaba-cloud-config-file=""` is used, ExternalDNS resolves `regionId` from
+`ALIBABA_CLOUD_REGION_ID`, `ALIBABA_CLOUD_STS_REGION`, or the ECS Instance Metadata Service, and
+resolves `vpcId` (for `--alibaba-cloud-zone-type=private`) from `ALIBABA_CLOUD_VPC_ID` or the ECS
+Instance Metadata Service.
 
 ### Configuring RRSA on ACK (Recommended)
 
