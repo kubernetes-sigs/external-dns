@@ -5,7 +5,7 @@
   ignorePresets: [':semanticPrefixFixDepsChoreOthers'],
   semanticCommitType: 'chore',
   // Grace period: skip releases younger than 7 days so freshly-shipped regressions (e.g. new golangci-lint sub-linter rules) land upstream first.
-  minimumReleaseAge: '7 days',
+  minimumReleaseAge: '3 days',
   // Hold the PR back entirely during the grace period instead of opening it with a blocking status check.
   internalChecksFilter: 'strict',
   labels: ['dependencies', 'ok-to-test', 'release-note-none'],
