@@ -14,8 +14,10 @@ limitations under the License.
 package informers
 
 import (
+	"strings"
 	"testing"
 
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	networkingv1beta1 "istio.io/client-go/pkg/apis/networking/v1beta1"
@@ -28,6 +30,7 @@ import (
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 
+	logtest "sigs.k8s.io/external-dns/internal/testutils/log"
 	"sigs.k8s.io/external-dns/source/annotations"
 )
 
@@ -457,5 +460,39 @@ func TestTransformerResolvesLegacyAnnotations(t *testing.T) {
 
 		assert.Equal(t, "60", result.Annotations[legacyTTL])
 		assert.NotContains(t, result.Annotations, annotations.TtlKey)
+	})
+}
+
+func TestTransformerWarnsOnIgnoredLegacyAnnotations(t *testing.T) {
+	hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+	svc := fakeService()
+	svc.Name = "legacy-only"
+	svc.Annotations[annotations.LegacyAnnotationPrefix+"hostname"] = "legacy.example.org"
+	transform := TransformerWithOptions[*corev1.Service]()
+
+	for range 2 {
+		_, err := transform(svc.DeepCopy())
+		require.NoError(t, err)
+	}
+
+	var warnings int
+	for _, e := range hook.AllEntries() {
+		if e.Level == log.WarnLevel && strings.Contains(e.Message, "--enable-legacy-annotation-prefix") {
+			warnings++
+			assert.Contains(t, e.Message, "Service "+svc.Namespace+"/"+svc.Name)
+		}
+	}
+	assert.Equal(t, 1, warnings, "expected exactly one warning per object")
+
+	t.Run("no warning when the legacy prefix is enabled", func(t *testing.T) {
+		annotations.SetLegacyAnnotationPrefix(annotations.LegacyAnnotationPrefix)
+		t.Cleanup(func() { annotations.SetLegacyAnnotationPrefix("") })
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		other := svc.DeepCopy()
+		other.Name = "other"
+
+		_, err := transform(other)
+		require.NoError(t, err)
+		logtest.TestHelperLogNotContains("--enable-legacy-annotation-prefix", hook, t)
 	})
 }
