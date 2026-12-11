@@ -4,6 +4,10 @@
   // The preset sets `fix` on direct Go deps, which overrides semanticCommitType.
   ignorePresets: [':semanticPrefixFixDepsChoreOthers'],
   semanticCommitType: 'chore',
+  // Grace period: skip releases younger than 7 days so freshly-shipped regressions (e.g. new golangci-lint sub-linter rules) land upstream first.
+  minimumReleaseAge: '7 days',
+  // Hold the PR back entirely during the grace period instead of opening it with a blocking status check.
+  internalChecksFilter: 'strict',
   labels: ['dependencies', 'ok-to-test', 'release-note-none'],
   postUpdateOptions: ['gomodTidy', 'gomodUpdateImportPaths'],
   // No kustomize or docs image refs: release PRs bump the image tag there.
