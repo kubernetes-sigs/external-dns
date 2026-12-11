@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   renovate-validate:
-    runs-on: ubuntu-slim
+    # renovatebot/github-action is Docker-based; ubuntu-slim has no Docker runtime.
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
