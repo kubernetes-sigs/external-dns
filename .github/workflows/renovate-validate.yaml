@@ -1,0 +1,26 @@
+name: Renovate validate
+
+on:
+  pull_request:
+    paths:
+      - '.github/renovate.json5'
+      - '.github/workflows/renovate-validate.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  renovate-validate:
+    runs-on: ubuntu-slim
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Fail fast on schema or JSON5 syntax errors before the slower dry-run runs.
+      - name: Validate renovate config
+        run: npx --package renovate -- renovate-config-validator .github/renovate.json5
+
+      # Preview the PRs renovate would open with this config, without opening any.
+      - name: Dry-run renovate against this PR
+        run: npx --package renovate -- renovate --platform=local --log-level=info --dry-run=full
