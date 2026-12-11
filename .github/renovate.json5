@@ -44,6 +44,14 @@
       matchPackageNames: ['github.com/cloudflare/cloudflare-go/v7'],
       allowedVersions: '<7.8.0',
     },
+    {
+      // Keep Go toolchain bumps in their own PR; scripts/go-version-consistency.sh requires go.mod, go.tool.mod and cloudbuild.yaml to move together.
+      matchManagers: ['custom.regex'],
+      matchDepNames: ['go'],
+      groupName: 'go toolchain',
+      commitMessageTopic: 'Go',
+      schedule: ['before 6am on monday'],
+    },
   ],
   customManagers: [
     {
@@ -52,6 +60,18 @@
       managerFilePatterns: ['/^scripts/.+\\.sh$/'],
       matchStrings: ['datasource=(?<datasource>.*?) depName=(?<depName>.*?)( versioning=(?<versioning>.*?))?\\s.*?_VERSION=(?<currentValue>.*)\\s'],
       versioningTemplate: '{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}',
+    },
+    {
+      // Go version lives in three files kept in sync by scripts/go-version-consistency.sh; bump them together.
+      customType: 'regex',
+      managerFilePatterns: ['/^go\\.mod$/', '/^go\\.tool\\.mod$/', '/^cloudbuild\\.yaml$/'],
+      matchStrings: [
+        '^go (?<currentValue>\\d+\\.\\d+\\.\\d+)\\s',
+        'docker\\.io/library/golang:(?<currentValue>\\d+\\.\\d+\\.\\d+)-',
+      ],
+      datasourceTemplate: 'golang-version',
+      depNameTemplate: 'go',
+      versioningTemplate: 'semver',
     },
   ],
 }
