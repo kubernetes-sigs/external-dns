@@ -18,14 +18,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Dry-run against the local checkout: loads and validates the config, then logs every PR renovate would open, without opening any.
+      # Dry-run against this PR's head branch so the modified renovate config is loaded; logs every PR renovate would open, without opening any.
       - name: Dry-run renovate against this PR
         uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           configurationFile: .github/renovate.json5
-          # Required by the action's input check; local platform uses it only to enrich release-note lookups via the GitHub API.
           token: ${{ secrets.GITHUB_TOKEN }}
         env:
-          LOG_LEVEL: info
-          RENOVATE_PLATFORM: local
+          LOG_LEVEL: debug
           RENOVATE_DRY_RUN: full
+          RENOVATE_AUTODISCOVER: 'false'
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          # Scan the PR's head branch so config changes in the PR take effect; merge its config on top of the default-branch config.
+          RENOVATE_BASE_BRANCHES: ${{ github.head_ref }}
+          RENOVATE_USE_BASE_BRANCH_CONFIG: merge
