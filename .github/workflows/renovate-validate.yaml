@@ -22,6 +22,8 @@ jobs:
         uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           configurationFile: .github/renovate.json5
+          # Required by the action's input check; local platform uses it only to enrich release-note lookups via the GitHub API.
+          token: ${{ secrets.GITHUB_TOKEN }}
         env:
           LOG_LEVEL: info
           RENOVATE_PLATFORM: local
