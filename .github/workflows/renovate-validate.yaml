@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # Lets renovate read Dependabot alerts so the dry-run can factor vulnerability-driven bumps into its preview.
+  security-events: read
 
 jobs:
   renovate-validate:
@@ -25,7 +27,7 @@ jobs:
           configurationFile: .github/renovate.json5
           token: ${{ secrets.GITHUB_TOKEN }}
         env:
-          LOG_LEVEL: debug
+          LOG_LEVEL: info
           RENOVATE_DRY_RUN: full
           RENOVATE_AUTODISCOVER: 'false'
           RENOVATE_REPOSITORIES: ${{ github.repository }}
