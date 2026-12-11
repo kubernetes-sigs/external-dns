@@ -17,10 +17,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Fail fast on schema or JSON5 syntax errors before the slower dry-run runs.
-      - name: Validate renovate config
-        run: npx --package renovate -- renovate-config-validator .github/renovate.json5
-
-      # Preview the PRs renovate would open with this config, without opening any.
+      # Dry-run against the local checkout: loads and validates the config, then logs every PR renovate would open, without opening any.
       - name: Dry-run renovate against this PR
-        run: npx --package renovate -- renovate --platform=local --log-level=info --dry-run=full
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          configurationFile: .github/renovate.json5
+        env:
+          LOG_LEVEL: info
+          RENOVATE_PLATFORM: local
+          RENOVATE_DRY_RUN: full
