@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/dns"
 	"github.com/stretchr/testify/require"
 
@@ -136,12 +135,12 @@ func (c *mockOCIDNSClient) GetZoneRecords(_ context.Context, request dns.GetZone
 			response.Items = []dns.Record{{
 				Domain: new("foo.foo.com"),
 				Rdata:  new("127.0.0.1"),
-				Rtype:  common.String(endpoint.RecordTypeA),
+				Rtype:  new(endpoint.RecordTypeA),
 				Ttl:    new(defaultTTL),
 			}, {
 				Domain: new("foo.foo.com"),
 				Rdata:  new("heritage=external-dns,external-dns/owner=default,external-dns/resource=service/default/my-svc"),
-				Rtype:  common.String(endpoint.RecordTypeTXT),
+				Rtype:  new(endpoint.RecordTypeTXT),
 				Ttl:    new(defaultTTL),
 			}}
 			response.OpcNextPage = new("1")
@@ -149,7 +148,7 @@ func (c *mockOCIDNSClient) GetZoneRecords(_ context.Context, request dns.GetZone
 			response.Items = []dns.Record{{
 				Domain: new("bar.foo.com"),
 				Rdata:  new("bar.com."),
-				Rtype:  common.String(endpoint.RecordTypeCNAME),
+				Rtype:  new(endpoint.RecordTypeCNAME),
 				Ttl:    new(defaultTTL),
 			}}
 		}
@@ -158,7 +157,7 @@ func (c *mockOCIDNSClient) GetZoneRecords(_ context.Context, request dns.GetZone
 			response.Items = []dns.Record{{
 				Domain: new("foo.bar.com"),
 				Rdata:  new("127.0.0.1"),
-				Rtype:  common.String(endpoint.RecordTypeA),
+				Rtype:  new(endpoint.RecordTypeA),
 				Ttl:    new(defaultTTL),
 			}}
 		}
@@ -928,12 +927,12 @@ func TestMutableMockOCIDNSClient(t *testing.T) {
 		"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 			Domain: new("foo.foo.com"),
 			Rdata:  new("127.0.0.1"),
-			Rtype:  common.String(endpoint.RecordTypeA),
+			Rtype:  new(endpoint.RecordTypeA),
 			Ttl:    new(defaultTTL),
 		}, {
 			Domain: new("foo.foo.com"),
 			Rdata:  new("heritage=external-dns,external-dns/owner=default,external-dns/resource=service/default/my-svc"),
-			Rtype:  common.String(endpoint.RecordTypeTXT),
+			Rtype:  new(endpoint.RecordTypeTXT),
 			Ttl:    new(defaultTTL),
 		}},
 	}
@@ -1090,12 +1089,12 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("foo.foo.com"),
 					Rdata:  new("127.0.0.1"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}, {
 					Domain: new("foo.foo.com"),
 					Rdata:  new("heritage=external-dns,external-dns/owner=default,external-dns/resource=service/default/my-svc"),
-					Rtype:  common.String(endpoint.RecordTypeTXT),
+					Rtype:  new(endpoint.RecordTypeTXT),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1123,7 +1122,7 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("foo.foo.com"),
 					Rdata:  new("127.0.0.1"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1157,7 +1156,7 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("foo.foo.com"),
 					Rdata:  new("127.0.0.1"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1186,17 +1185,17 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("foo.foo.com"),
 					Rdata:  new("127.0.0.1"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}, {
 					Domain: new("car.foo.com"),
 					Rdata:  new("bar.com."),
-					Rtype:  common.String(endpoint.RecordTypeCNAME),
+					Rtype:  new(endpoint.RecordTypeCNAME),
 					Ttl:    new(defaultTTL),
 				}, {
 					Domain: new("bar.foo.com"),
 					Rdata:  new("baz.com."),
-					Rtype:  common.String(endpoint.RecordTypeCNAME),
+					Rtype:  new(endpoint.RecordTypeCNAME),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1276,12 +1275,12 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("foo.foo.com"),
 					Rdata:  new("192.168.1.2"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}, {
 					Domain: new("foo.foo.com"),
 					Rdata:  new("192.168.2.5"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1309,7 +1308,7 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("first.foo.com"),
 					Rdata:  new("10.77.4.5"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}},
 			},
@@ -1344,7 +1343,7 @@ func TestOCIApplyChanges(t *testing.T) {
 				"ocid1.dns-zone.oc1..e1e042ef0bfbb5c251b9713fd7bf8959": {{
 					Domain: new("first.foo.com"),
 					Rdata:  new("10.77.4.5"),
-					Rtype:  common.String(endpoint.RecordTypeA),
+					Rtype:  new(endpoint.RecordTypeA),
 					Ttl:    new(defaultTTL),
 				}},
 			},
