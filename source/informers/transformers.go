@@ -94,6 +94,7 @@ func TransformKeepAnnotationPrefix(prefixes ...string) func(*TransformOptions) {
 // When a legacy annotation prefix is enabled (see annotations.SetLegacyAnnotationPrefix), the
 // transformer rewrites legacy-prefixed annotations to the configured prefix before anything else
 // looks at them, so annotation filters, indexers and sources all observe a single prefix.
+// When it is disabled, objects that still carry legacy annotations are reported once each.
 //
 // The transform is naturally idempotent: nil-ing an already-nil field and filtering an
 // already-filtered map are both no-ops, so calling it multiple times on the same object
@@ -126,6 +127,7 @@ func TransformerWithOptions[T Object](optFns ...func(*TransformOptions)) cache.T
 			}
 		}
 		populateGVK(entity)
+		annotations.WarnIgnoredLegacyAnnotations(entity.GetObjectKind().GroupVersionKind().Kind, entity.GetNamespace(), entity.GetName(), entity.GetAnnotations())
 		if options.removeManagedFields {
 			entity.SetManagedFields(nil)
 		}

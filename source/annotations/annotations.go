@@ -16,6 +16,7 @@ package annotations
 import (
 	"math"
 	"strings"
+	"sync"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -55,6 +56,10 @@ var (
 
 	// legacyAnnotationPrefix is an additional prefix accepted by ResolveLegacyAnnotations. Empty means disabled.
 	legacyAnnotationPrefix string
+
+	// warnedIgnoredLegacy keeps WarnIgnoredLegacyAnnotations to one line per object, as informers
+	// run their transform on every update and resync.
+	warnedIgnoredLegacy sync.Map
 
 	// AzureTagsKey The annotation used for Azure DNS record tags
 	AzureTagsKey = AnnotationKeyPrefix + AzureTagsSuffix
@@ -170,4 +175,20 @@ func ResolveLegacyAnnotations(kind, namespace, name string, anns map[string]stri
 		}
 	}
 	return modified
+}
+
+// WarnIgnoredLegacyAnnotations logs once per object that its legacy-prefixed annotations are not read.
+// Without it, an upgrade past v0.22.0 only shows as "All records are already up to date".
+func WarnIgnoredLegacyAnnotations(kind, namespace, name string, anns map[string]string) {
+	if legacyAnnotationPrefix != "" {
+		return
+	}
+	for key := range anns {
+		if strings.HasPrefix(key, LegacyAnnotationPrefix) && !strings.HasPrefix(key, AnnotationKeyPrefix) {
+			if _, seen := warnedIgnoredLegacy.LoadOrStore(kind+"/"+namespace+"/"+name, struct{}{}); !seen {
+				log.Warnf("%s %s/%s: ignoring annotations with the legacy prefix %s; use %s or set --enable-legacy-annotation-prefix", kind, namespace, name, LegacyAnnotationPrefix, AnnotationKeyPrefix)
+			}
+			return
+		}
+	}
 }

@@ -21,6 +21,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	logtest "sigs.k8s.io/external-dns/internal/testutils/log"
 )
@@ -189,4 +190,40 @@ func TestResolveLegacyAnnotations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWarnIgnoredLegacyAnnotations(t *testing.T) {
+	legacy := map[string]string{LegacyAnnotationPrefix + "hostname": "example.org"}
+	const msg = "--enable-legacy-annotation-prefix"
+
+	t.Run("warns once per object", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "warn-once", legacy)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "warn-once", legacy)
+		require.Len(t, hook.AllEntries(), 1)
+		assert.Contains(t, hook.LastEntry().Message, "Ingress default/warn-once")
+		assert.Contains(t, hook.LastEntry().Message, msg)
+	})
+
+	t.Run("silent without legacy annotations", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "configured", map[string]string{HostnameKey: "example.org"})
+		assert.Empty(t, hook.AllEntries())
+	})
+
+	t.Run("silent when the configured prefix is the legacy one", func(t *testing.T) {
+		SetAnnotationPrefix(LegacyAnnotationPrefix)
+		t.Cleanup(func() { SetAnnotationPrefix(DefaultAnnotationPrefix) })
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "legacy-configured", legacy)
+		assert.Empty(t, hook.AllEntries())
+	})
+
+	t.Run("silent when the legacy prefix is enabled", func(t *testing.T) {
+		SetLegacyAnnotationPrefix(LegacyAnnotationPrefix)
+		t.Cleanup(func() { SetLegacyAnnotationPrefix("") })
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "legacy-enabled", legacy)
+		assert.Empty(t, hook.AllEntries())
+	})
 }
