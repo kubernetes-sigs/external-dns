@@ -49,7 +49,7 @@
       allowedVersions: '<7.8.0',
     },
     {
-      // Keep Go toolchain bumps in their own PR; scripts/go-version-consistency.sh requires go.mod, go.tool.mod and cloudbuild.yaml to move together.
+      // Own PR: go-version-consistency.sh needs all three files bumped together.
       matchManagers: ['custom.regex'],
       matchDepNames: ['go'],
       groupName: 'go toolchain',
