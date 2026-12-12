@@ -551,26 +551,22 @@ func TestExecFQDNJSONFieldNamesKeepsNameAccess(t *testing.T) {
 	assert.Equal(t, []string{"route.example.com"}, got)
 }
 
-func TestExecFQDNPopulatesEmptyKind(t *testing.T) {
-	// Test that Kind is populated when initially empty (simulates informer behavior)
-	engine, err := NewEngine([]string{"{{ .Kind }}.{{ .Name }}.example.com"}, nil, nil, false)
+func TestExecFQDNDoesNotMutateObject(t *testing.T) {
+	// Informer transforms populate TypeMeta; rendering a template must not write to
+	// objects that may be shared with the informer cache.
+	engine, err := NewEngine([]string{"{{ .Name }}.example.com"}, nil, nil, false)
 	require.NoError(t, err)
 
-	// Create object with empty TypeMeta (Kind == "")
 	obj := &testObject{
 		Name:      "test",
 		Namespace: "default",
 	}
 
-	// Kind should be empty initially
-	assert.Empty(t, obj.GetObjectKind().GroupVersionKind().Kind)
-
 	got, err := engine.ExecFQDN(obj)
 	require.NoError(t, err)
 
-	// Kind should now be populated via reflection
-	assert.Equal(t, "testObject", obj.GetObjectKind().GroupVersionKind().Kind)
-	assert.Equal(t, []string{"testObject.test.example.com"}, got)
+	assert.Empty(t, obj.GetObjectKind().GroupVersionKind())
+	assert.Equal(t, []string{"test.example.com"}, got)
 }
 
 func TestExecFQDNPreservesExistingKind(t *testing.T) {
