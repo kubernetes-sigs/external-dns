@@ -20,7 +20,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 
 	logtest "sigs.k8s.io/external-dns/internal/testutils/log"
@@ -353,11 +355,15 @@ func TestPerResource_ResolveRecordTypes_LogsWarning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			before := testutil.ToFloat64(recordTypeConflictsTotal.Counter)
 			hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
 			PerResource{}.ResolveRecordTypes(planKey{dnsName: "foo"}, tt.row)
+			after := testutil.ToFloat64(recordTypeConflictsTotal.Counter)
 			if tt.expectsWarn {
+				assert.Equal(t, before+1, after)
 				logtest.TestHelperLogContainsWithLogLevel(warnMsg, log.WarnLevel, hook, t)
 			} else {
+				assert.Equal(t, before, after)
 				logtest.TestHelperLogNotContains(warnMsg, hook, t)
 			}
 		})
