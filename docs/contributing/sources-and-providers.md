@@ -105,6 +105,8 @@ making cached objects self-describing for FQDN templates and logging. For types
 registered in the core k8s scheme (Services, Pods, Nodes, Ingresses, …) the full
 Group/Version/Kind is set. For CRD-backed types (e.g. Istio Gateway) the Kind is
 derived from the Go struct name via reflection; Group and Version remain empty.
+The template engine does not fill `TypeMeta` itself, so `.Kind` and `.APIVersion`
+render empty in FQDN templates for objects that did not pass through this transformer.
 
 #### Indexers
 
