@@ -18,6 +18,10 @@ package alibabacloud
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +36,9 @@ import (
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/testutils"
+	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/plan"
+	"sigs.k8s.io/external-dns/provider"
 )
 
 type MockAlibabaCloudDNSAPI struct {
@@ -709,4 +715,100 @@ func TestAlibabaCloudProvider_TXTEndpoint(t *testing.T) {
 
 	newValue := unwrapQuotes("TXT", endpointTarget)
 	assert.Equal(t, recordValue, newValue, "Failed to unwrapQuotes: %s", newValue)
+}
+
+func TestNewAlibabaCloudProvider(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "rrsa-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("test-oidc-token"), 0o600))
+
+	metaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/meta-data/region-id":
+			_, _ = w.Write([]byte("cn-hangzhou"))
+		case "/latest/meta-data/vpc-id":
+			_, _ = w.Write([]byte("vpc-meta-123"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer metaSrv.Close()
+
+	t.Run("static AccessKey config file", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "alibaba-cloud.json")
+		require.NoError(t, os.WriteFile(cfgPath, []byte(`{"regionId":"cn-beijing","accessKeyId":"ak","accessKeySecret":"sk","vpcId":"vpc-cfg"}`), 0o600))
+
+		p, err := New(t.Context(), &externaldns.Config{
+			AlibabaCloudConfigFile: cfgPath,
+			AlibabaCloudZoneType:   "private",
+			DryRun:                 true,
+		}, endpoint.NewDomainFilter([]string{"example.com"}))
+		require.NoError(t, err)
+		require.NotNil(t, p)
+	})
+
+	t.Run("RRSA with partial config file (regionId and vpcId only)", func(t *testing.T) {
+		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
+		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
+		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+
+		cfgPath := filepath.Join(t.TempDir(), "alibaba-cloud.json")
+		require.NoError(t, os.WriteFile(cfgPath, []byte(`{"regionId":"","vpcId":"vpc-rrsa"}`), 0o600))
+
+		p, err := newProvider(cfgPath, endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "private", true)
+		require.NoError(t, err)
+		assert.Equal(t, "vpc-rrsa", p.vpcID)
+		assert.True(t, p.privateZone)
+	})
+
+	t.Run("RRSA with empty config file and metadata service", func(t *testing.T) {
+		t.Setenv("METADATA_ENDPOINT", metaSrv.URL)
+		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
+		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
+		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+
+		p, err := newProvider("", endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "private", true)
+		require.NoError(t, err)
+		assert.Equal(t, "vpc-meta-123", p.vpcID)
+		assert.True(t, p.privateZone)
+	})
+
+	t.Run("RRSA with webhook ALIBABA_CLOUD_STS_REGION and no metadata call", func(t *testing.T) {
+		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
+		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
+		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+		t.Setenv("ALIBABA_CLOUD_STS_REGION", "cn-shanghai")
+
+		p, err := newProvider("", endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "public", true)
+		require.NoError(t, err)
+		assert.False(t, p.privateZone)
+	})
+
+	t.Run("missing config file returns error", func(t *testing.T) {
+		_, err := newProvider(filepath.Join(t.TempDir(), "missing.json"), endpoint.NewDomainFilter(nil), provider.NewZoneIDFilter(nil), "public", true)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "failed to read Alibaba Cloud config file")
+	})
+
+	t.Run("malformed config file returns error", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "bad.yaml")
+		require.NoError(t, os.WriteFile(cfgPath, []byte(":::invalid-yaml"), 0o600))
+
+		_, err := newProvider(cfgPath, endpoint.NewDomainFilter(nil), provider.NewZoneIDFilter(nil), "public", true)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "failed to parse Alibaba Cloud config file")
+	})
+
+	t.Run("metadata error returns error when region or VPC missing", func(t *testing.T) {
+		failSrv := httptest.NewServer(http.NotFoundHandler())
+		defer failSrv.Close()
+		t.Setenv("METADATA_ENDPOINT", failSrv.URL)
+
+		_, err := newProvider("", endpoint.NewDomainFilter(nil), provider.NewZoneIDFilter(nil), "public", true)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "Region ID")
+
+		_, err = newProvider("", endpoint.NewDomainFilter(nil), provider.NewZoneIDFilter(nil), "private", true)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "VPC ID")
+	})
 }
