@@ -1,0 +1,36 @@
+name: Renovate validate
+
+on:
+  pull_request:
+    paths:
+      - '.github/renovate.json5'
+      - '.github/workflows/renovate-validate.yaml'
+
+permissions:
+  contents: read
+  # Lets renovate read Dependabot alerts so the dry-run can factor vulnerability-driven bumps into its preview.
+  security-events: read
+
+jobs:
+  renovate-validate:
+    # renovatebot/github-action is Docker-based; ubuntu-slim has no Docker runtime.
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Dry-run against this PR's head branch so the modified renovate config is loaded; logs every PR renovate would open, without opening any.
+      - name: Dry-run renovate against this PR
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          configurationFile: .github/renovate.json5
+          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          LOG_LEVEL: info
+          RENOVATE_DRY_RUN: full
+          RENOVATE_AUTODISCOVER: 'false'
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          # Scan the PR's head branch so config changes in the PR take effect; merge its config on top of the default-branch config.
+          RENOVATE_BASE_BRANCHES: ${{ github.head_ref }}
+          RENOVATE_USE_BASE_BRANCH_CONFIG: merge
