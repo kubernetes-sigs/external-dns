@@ -7,7 +7,7 @@
   labels: ['dependencies', 'ok-to-test', 'release-note-none'],
   postUpdateOptions: ['gomodTidy', 'gomodUpdateImportPaths'],
   // No kustomize or docs image refs: release PRs bump the image tag there.
-  enabledManagers: ['gomod', 'github-actions', 'pip-compile', 'custom.regex'],
+  enabledManagers: ['gomod', 'github-actions', 'pip-compile', 'mise', 'custom.regex'],
   // Re-runs pip-compile so new transitive dependencies get pinned with hashes.
   'pip-compile': {
     managerFilePatterns: ['/^docs/scripts/requirements\\.txt$/'],
@@ -34,6 +34,11 @@
       schedule: ['before 6am on the first day of the month'],
     },
     {
+      matchManagers: ['mise'],
+      groupName: 'mise tools',
+      schedule: ['before 6am on the first day of the month'],
+    },
+    {
       matchManagers: ['pip-compile'],
       groupName: 'docs python dependencies',
       schedule: ['before 6am on the first day of the month'],
@@ -52,6 +57,14 @@
       managerFilePatterns: ['/^scripts/.+\\.sh$/'],
       matchStrings: ['datasource=(?<datasource>.*?) depName=(?<depName>.*?)( versioning=(?<versioning>.*?))?\\s.*?_VERSION=(?<currentValue>.*)\\s'],
       versioningTemplate: '{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}',
+    },
+    {
+      // mise CLI version in the dev-env composite action
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/actions/.+/action\\.yml$/'],
+      matchStrings: ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+default: '(?<currentValue>[^']+)'"],
+      versioningTemplate: 'loose',
+      extractVersionTemplate: '^v?(?<version>.*)$',
     },
   ],
 }
