@@ -18,6 +18,7 @@ package endpoint
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"testing"
 
@@ -66,6 +67,27 @@ func TestEncrypt(t *testing.T) {
 	require.NoError(t, err)
 	if decryptedtext != plaintext {
 		t.Error("Decryption of text didn't result in expected plaintext result.")
+	}
+}
+
+func TestEncryptTextNonceLength(t *testing.T) {
+	aesKey := []byte("s%zF`.*'5`9.AhI2!B,.~hmbs^.*TL?;")
+
+	for _, tt := range []struct {
+		name      string
+		nonceSize int
+	}{
+		{name: "shorter than the GCM nonce", nonceSize: 3},
+		{name: "longer than the GCM nonce", nonceSize: 20},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			nonce := base64.StdEncoding.EncodeToString(make([]byte, tt.nonceSize))
+
+			encrypted, err := EncryptText("text", aesKey, nonce)
+
+			require.EqualError(t, err, fmt.Sprintf("nonce must be %d bytes, got %d", standardGcmNonceSize, tt.nonceSize))
+			require.Empty(t, encrypted)
+		})
 	}
 }
 
