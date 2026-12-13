@@ -5241,21 +5241,13 @@ func TestPodTransformerInServiceSource(t *testing.T) {
 		"external-dns.kubernetes.io/random":   "value",
 	}, retrieved.Annotations)
 
-	// Spec — fully preserved
-	assert.NotEmpty(t, retrieved.Spec.Containers)
+	// Spec and Status — only the fields the service source reads (slimServicePod)
+	assert.Empty(t, retrieved.Spec.Containers)
 	assert.Equal(t, "test-hostname", retrieved.Spec.Hostname)
 	assert.Equal(t, "test-node", retrieved.Spec.NodeName)
-
-	// Status — fully preserved
 	assert.Equal(t, "127.0.0.2", retrieved.Status.HostIP)
-	assert.Equal(t, "127.0.0.1", retrieved.Status.PodIP)
-	assert.ElementsMatch(t, []v1.PodCondition{{
-		Type:   v1.PodReady,
-		Status: v1.ConditionTrue,
-	}, {
-		Type:   v1.ContainersReady,
-		Status: v1.ConditionFalse,
-	}}, retrieved.Status.Conditions)
+	assert.Empty(t, retrieved.Status.PodIP)
+	assert.Equal(t, []v1.PodCondition{{Type: v1.PodReady, Status: v1.ConditionTrue}}, retrieved.Status.Conditions)
 
 	// EndpointSlice — managedFields stripped, everything else preserved
 	retrievedES, err := informerFor(t, ss.endpointSlicesInformers, es.Namespace).Lister().EndpointSlices(es.Namespace).Get(es.Name)
@@ -5289,6 +5281,7 @@ func TestNodeTransformerInServiceSource(t *testing.T) {
 			Conditions: []v1.NodeCondition{
 				{Type: v1.NodeReady, Status: v1.ConditionTrue},
 			},
+			Images: []v1.ContainerImage{{Names: []string{"busybox"}}},
 		},
 	}
 
@@ -5309,12 +5302,12 @@ func TestNodeTransformerInServiceSource(t *testing.T) {
 	assert.Equal(t, node.Labels, retrieved.Labels)
 	assert.Equal(t, node.UID, retrieved.UID)
 	assert.Empty(t, retrieved.ManagedFields)
-	assert.NotContains(t, retrieved.Annotations, v1.LastAppliedConfigAnnotation)
-	assert.Contains(t, retrieved.Annotations, "user-annotation")
+	assert.Empty(t, retrieved.Annotations)
 	// Status.Addresses preserved — used for endpoint generation
 	assert.Equal(t, node.Status.Addresses, retrieved.Status.Addresses)
-	// Status.Conditions stripped
+	// Rest of the status stripped (slimLookupNode)
 	assert.Empty(t, retrieved.Status.Conditions)
+	assert.Empty(t, retrieved.Status.Images)
 }
 
 func TestServiceTransformerInServiceSource(t *testing.T) {
