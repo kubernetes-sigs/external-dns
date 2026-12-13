@@ -6,7 +6,6 @@ header:
 dependency:
   files:
     - go.mod
-    - go.tool.mod
   licenses:
     # license-eye can't detect these because the module ships its license as
     # LICENSE.md (or lowercase license.md) instead of a bare LICENSE file.
@@ -23,10 +22,4 @@ dependency:
     - name: github.com/mitchellh/go-wordwrap
       license: MIT
     - name: github.com/segmentio/ksuid
-      license: MIT
-    - name: github.com/evanw/esbuild
-      license: MIT
-    - name: github.com/pb33f/doctor
-      license: Apache-2.0
-    - name: github.com/pb33f/libopenapi-validator
       license: MIT
