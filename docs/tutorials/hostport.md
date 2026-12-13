@@ -130,6 +130,9 @@ metadata:
 spec:
   serviceName: ksvc
   replicas: 3
+  selector:
+    matchLabels:
+      component: kafka
   template:
     metadata:
       labels:

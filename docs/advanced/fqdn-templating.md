@@ -492,7 +492,7 @@ This highlights a limitation to be aware of when designing FQDN templates.
 > e.g. if the ingress name: foo and host: foo is created while fqdnTemplate={{.Name}}.bar.example.com then a dns record foo.bar.example.com should be created
 
 ```yml
-apiVersion: extensions/v1beta1
+apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: foo
@@ -502,9 +502,12 @@ spec:
     http:
       paths:
       - backend:
-          serviceName: foo
-          servicePort: 80
+          service:
+            name: foo
+            port:
+              number: 80
         path: /
+        pathType: Prefix
 ```
 
 ### Combining FQDN Template with Annotations
