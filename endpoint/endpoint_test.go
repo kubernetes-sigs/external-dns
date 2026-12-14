@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sort"
 	"testing"
 
 	log "github.com/sirupsen/logrus"
@@ -74,6 +75,20 @@ func TestNewTargets(t *testing.T) {
 			assert.Equal(t, c.expected.String(), changedTarget)
 		})
 	}
+}
+
+func TestTargetsLess(t *testing.T) {
+	ipv4 := Targets{"10.0.0.10", "10.0.0.2", "9.0.0.1"}
+	sort.Sort(ipv4)
+	assert.Equal(t, Targets{"9.0.0.1", "10.0.0.2", "10.0.0.10"}, ipv4)
+
+	ipv6 := Targets{"2001:db8::10", "2001:db8::2"}
+	sort.Sort(ipv6)
+	assert.Equal(t, Targets{"2001:db8::2", "2001:db8::10"}, ipv6)
+
+	mixed := Targets{"10.0.0.10", "2.example.org", "9.0.0.1", "1.example.org"}
+	sort.Sort(mixed)
+	assert.Equal(t, Targets{"9.0.0.1", "10.0.0.10", "1.example.org", "2.example.org"}, mixed)
 }
 
 func TestTargetsSame(t *testing.T) {
@@ -208,6 +223,14 @@ func TestSame_ParseErrorLogged(t *testing.T) {
 
 	assert.False(t, result)
 	logtest.TestHelperLogContains("Couldn't parse", hook, t)
+}
+
+func TestIsLessSkipsEquivalentIPv6Addresses(t *testing.T) {
+	a := Targets{"2001:db8::2", "2001:db8::10"}
+	b := Targets{"2001:db8::02", "2001:db8::11"}
+
+	assert.True(t, a.IsLess(b))
+	assert.False(t, b.IsLess(a))
 }
 
 func TestIsLess(t *testing.T) {
