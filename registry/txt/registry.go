@@ -300,11 +300,6 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			}
 		}
 
-		// Handle both new and old registry format with the preference for the new one
-		if !labelsExist && ep.RecordType != endpoint.RecordTypeAAAA {
-			key.RecordType = ""
-			labels, labelsExist = labelMap[key]
-		}
 		if labelsExist {
 			maps.Copy(ep.Labels, labels)
 		}
@@ -315,9 +310,7 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 		}
 
-		// TODO: remove this migration logic in some future release
-		// Handle the migration of TXT records created before the new format (introduced in v0.12.0).
-		// The migration is done for the TXT records owned by this instance only.
+		// Fill in a missing current-format TXT for endpoints this instance already owns.
 		if len(im.existingTXTs.entries) > 0 && ep.Labels[endpoint.OwnerLabelKey] == im.ownerID {
 			if plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
 				// Name only: rendering the value would encrypt every owned record's labels on each call.
@@ -408,7 +401,6 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 	}
 
 	for _, r := range filteredChanges.Delete {
-		// !!! After migration to the new TXT registry format we can drop records in old format here!!!
 		filteredChanges.Delete = append(filteredChanges.Delete, im.generateTXTRecordForRemoval(r)...)
 
 		if im.cacheInterval > 0 {
