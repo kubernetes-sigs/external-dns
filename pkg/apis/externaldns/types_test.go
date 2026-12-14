@@ -671,6 +671,58 @@ func TestParseFlagsNamespacesFromEnv(t *testing.T) {
 	assert.Equal(t, []string{"team-a", "team-b"}, cfg.Namespaces)
 }
 
+func TestParseFlagsRecordTypes(t *testing.T) {
+	tests := []struct {
+		name         string
+		args         []string
+		wantManaged  []string
+		wantExcluded []string
+	}{
+		{
+			name:        "unset keeps the defaults",
+			wantManaged: []string{"A", "AAAA", "CNAME"},
+		},
+		{
+			name:         "repeated flags",
+			args:         []string{"--managed-record-types=A", "--managed-record-types=CNAME", "--exclude-record-types=AAAA", "--exclude-record-types=TXT"},
+			wantManaged:  []string{"A", "CNAME"},
+			wantExcluded: []string{"AAAA", "TXT"},
+		},
+		{
+			name:         "comma-separated lists",
+			args:         []string{"--managed-record-types=A,CNAME", "--exclude-record-types=AAAA,TXT"},
+			wantManaged:  []string{"A", "CNAME"},
+			wantExcluded: []string{"AAAA", "TXT"},
+		},
+		{
+			name:         "both forms combined, with spaces, duplicates and blanks",
+			args:         []string{"--managed-record-types=A, CNAME,", "--managed-record-types=CNAME,NS", "--exclude-record-types=,TXT"},
+			wantManaged:  []string{"A", "CNAME", "NS"},
+			wantExcluded: []string{"TXT"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := NewConfig()
+			require.NoError(t, cfg.ParseFlags(append([]string{"--provider=aws", "--source=service"}, tt.args...)))
+			assert.Equal(t, tt.wantManaged, cfg.ManagedDNSRecordTypes)
+			assert.Equal(t, tt.wantExcluded, cfg.ExcludeDNSRecordTypes)
+		})
+	}
+}
+
+func TestParseFlagsRecordTypesFromEnv(t *testing.T) {
+	t.Setenv("EXTERNAL_DNS_MANAGED_RECORD_TYPES", "A,CNAME")
+	t.Setenv("EXTERNAL_DNS_EXCLUDE_RECORD_TYPES", "AAAA,TXT")
+
+	cfg := NewConfig()
+	require.NoError(t, cfg.ParseFlags([]string{"--provider=aws", "--source=service"}))
+
+	assert.Equal(t, []string{"A", "CNAME"}, cfg.ManagedDNSRecordTypes)
+	assert.Equal(t, []string{"AAAA", "TXT"}, cfg.ExcludeDNSRecordTypes)
+}
+
 func TestPasswordsNotLogged(t *testing.T) {
 	cfg := Config{
 		PDNSAPIKey:        "pdns-api-key",
