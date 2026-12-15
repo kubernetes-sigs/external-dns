@@ -166,7 +166,7 @@ func TestWebhookSource_AllKnownRecordTypes(t *testing.T) {
 		{"dnsName": "example.com", "recordType": "MX", "targets": ["10 mail.example.com"]},
 		{"dnsName": "1.2.0.192.in-addr.arpa", "recordType": "PTR", "targets": ["host.example.com"]},
 		{"dnsName": "_sip._udp.example.com", "recordType": "NAPTR", "targets": ["100 10 \"u\" \"E2U+sip\" \"!^.*$!sip:info@example.com!\" ."]},
-		{"dnsName": "_443._tcp.example.com", "recordType": "TLSA", "targets": ["3 1 1 abc123"]},
+		{"dnsName": "_443._tcp.example.com", "recordType": "TLSA", "targets": ["3 1 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]},
 		{"dnsName": "example.com", "recordType": "NS", "targets": ["ns1.example.com"]},
 		{"dnsName": "alias.example.com", "recordType": "DNAME", "targets": ["example.net"]}
 	]`))
