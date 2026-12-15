@@ -14,15 +14,20 @@
 
 ## Installing the Chart
 
-Before you can install the chart you will need to add the `external-dns` repo to [Helm](https://helm.sh/).
+### OCI Repository
+
+To install the chart using the recommended OCI method you can use the following command.
+
+```shell
+helm upgrade --install {{ template "chart.name" . }} oci://registry.k8s.io/external-dns/charts/{{ template "chart.name" . }} --version {{ template "chart.version" . }}
+```
+
+### Non-OCI Repository
+
+Alternatively you can use the legacy non-OCI method via the following commands.
 
 ```shell
 helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-```
-
-After you've installed the repo you can install the chart.
-
-```shell
 helm upgrade --install {{ template "chart.name" . }} external-dns/{{ template "chart.name" . }} --version {{ template "chart.version" . }}
 ```
 

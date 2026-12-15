@@ -10,7 +10,7 @@ ExternalDNS synchronizes exposed Kubernetes Services and Ingresses with DNS prov
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | stevehipwell | <steve.hipwell@gmail.com> |  |
 
@@ -20,15 +20,20 @@ ExternalDNS synchronizes exposed Kubernetes Services and Ingresses with DNS prov
 
 ## Installing the Chart
 
-Before you can install the chart you will need to add the `external-dns` repo to [Helm](https://helm.sh/).
+### OCI Repository
+
+To install the chart using the recommended OCI method you can use the following command.
+
+```shell
+helm upgrade --install external-dns oci://registry.k8s.io/external-dns/charts/external-dns --version 1.24.0
+```
+
+### Non-OCI Repository
+
+Alternatively you can use the legacy non-OCI method via the following commands.
 
 ```shell
 helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-```
-
-After you've installed the repo you can install the chart.
-
-```shell
 helm upgrade --install external-dns external-dns/external-dns --version 1.24.0
 ```
 

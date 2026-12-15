@@ -147,6 +147,10 @@ func (ps *podSource) Endpoints(_ context.Context) ([]*endpoint.Endpoint, error) 
 			return nil, err
 		}
 
+		for _, ep := range podEndpoints {
+			ep.WithLabel(endpoint.ResourceLabelKey, fmt.Sprintf("%s/%s/%s", types.Pod, pod.Namespace, pod.Name))
+		}
+
 		endpoint.AttachRefObject(podEndpoints, events.NewObjectReference(pod, types.Pod))
 
 		endpoints = append(endpoints, podEndpoints...)
