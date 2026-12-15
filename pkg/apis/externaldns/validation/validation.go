@@ -174,11 +174,15 @@ func validateWebhookSource(cfg *externaldns.Config) field.ErrorList {
 	if !slices.Contains(cfg.Sources, types.Webhook) {
 		return nil
 	}
+	var errs field.ErrorList
+	// Zero disables the client timeout, so one hung webhook would stall every reconcile.
+	if cfg.WebhookSourceTimeout <= 0 {
+		errs = append(errs, field.Invalid(field.NewPath("webhook-source-timeout"), cfg.WebhookSourceTimeout.String(), "must be greater than zero"))
+	}
 	path := field.NewPath("webhook-source-url")
 	if len(cfg.WebhookSourceURLs) == 0 {
-		return field.ErrorList{field.Required(path, "the webhook source needs at least one URL")}
+		return append(errs, field.Required(path, "the webhook source needs at least one URL"))
 	}
-	var errs field.ErrorList
 	seen := sets.New[string]()
 	for i, raw := range cfg.WebhookSourceURLs {
 		u, err := url.Parse(raw)

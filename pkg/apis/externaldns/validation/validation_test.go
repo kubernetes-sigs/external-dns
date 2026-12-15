@@ -775,7 +775,7 @@ func TestValidateWebhookSource(t *testing.T) {
 		{"http://localhost:8889", "http://localhost:8890"},
 	}
 	for _, urls := range valid {
-		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls}
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls, WebhookSourceTimeout: time.Second}
 		assert.Empty(t, validateWebhookSource(cfg), urls)
 	}
 
@@ -790,7 +790,7 @@ func TestValidateWebhookSource(t *testing.T) {
 		"same webhook as an earlier URL (127.0.0.1:80)":   {"http://127.0.0.1", "http://127.0.0.1:80"},
 	}
 	for want, urls := range invalid {
-		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls}
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls, WebhookSourceTimeout: time.Second}
 		errs := validateWebhookSource(cfg)
 		require.Len(t, errs, 1, urls)
 		assert.Contains(t, errs.ToAggregate().Error(), want, urls)
@@ -799,4 +799,11 @@ func TestValidateWebhookSource(t *testing.T) {
 	// Without the webhook source the flag keeps its default and is not checked.
 	cfg := &externaldns.Config{Sources: []string{"service"}, WebhookSourceURLs: []string{"https://example.com"}}
 	assert.Empty(t, validateWebhookSource(cfg))
+}
+
+func TestValidateWebhookSourceTimeout(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: []string{"http://localhost:8889"}, WebhookSourceTimeout: d}
+		assert.NotEmpty(t, validateWebhookSource(cfg), d)
+	}
 }

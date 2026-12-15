@@ -39,10 +39,10 @@ const testWebhookMaxBodySize = 32 << 20
 // fastWebhookBackoff keeps negotiation failures from taking seconds per test.
 func fastWebhookBackoff(t *testing.T) {
 	t.Helper()
-	orig, origFetch := webhookSourceBackoff, webhookSourceFetchBackoff
-	webhookSourceBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1.5, Steps: 3}
+	orig, origFetch := webhookSourceNegotiateBackoff, webhookSourceFetchBackoff
+	webhookSourceNegotiateBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1.5, Steps: 3}
 	webhookSourceFetchBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1.5, Steps: 3}
-	t.Cleanup(func() { webhookSourceBackoff, webhookSourceFetchBackoff = orig, origFetch })
+	t.Cleanup(func() { webhookSourceNegotiateBackoff, webhookSourceFetchBackoff = orig, origFetch })
 }
 
 // newWebhookServer answers negotiation on "/" and delegates "/endpoints" to handler.

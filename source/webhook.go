@@ -95,9 +95,9 @@ var (
 		[]string{"webhook"},
 	)
 
-	// webhookSourceBackoff paces the start-up negotiation; a sidecar usually
+	// webhookSourceNegotiateBackoff paces the start-up negotiation; a sidecar usually
 	// listens within a few seconds of the ExternalDNS container.
-	webhookSourceBackoff = wait.Backoff{Duration: 250 * time.Millisecond, Factor: 1.5, Jitter: 2, Steps: 5}
+	webhookSourceNegotiateBackoff = wait.Backoff{Duration: 250 * time.Millisecond, Factor: 1.5, Jitter: 2, Steps: 5}
 	// webhookSourceFetchBackoff rides out a transient fault on each reconcile.
 	// Every attempt may take the full --webhook-source-timeout, so the steps
 	// stay few to keep a reconcile inside the default --interval.
@@ -121,7 +121,6 @@ func NewWebhookSource(ctx context.Context, urls []string, timeout time.Duration,
 		}
 		wc := &webhookClient{
 			client: extdnshttp.NewInstrumentedClient(&http.Client{
-				// Timeout covers the whole round trip, including reading the body.
 				Timeout: timeout,
 				// A redirect could point off loopback, so it is reported instead of followed.
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -146,7 +145,7 @@ func (wc *webhookClient) negotiate(ctx context.Context) error {
 		return fmt.Errorf("webhook source %s: %w", wc.name, err)
 	}
 	req.Header.Set("Accept", webhookSourceAccept)
-	resp, err := extdnshttp.RequestWithRetry(wc.client, req, webhookSourceBackoff)
+	resp, err := extdnshttp.RequestWithRetry(wc.client, req, webhookSourceNegotiateBackoff)
 	if err != nil {
 		return fmt.Errorf("webhook source %s: negotiation failed: %w", wc.name, err)
 	}
