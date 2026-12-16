@@ -743,6 +743,36 @@ tests:
               verbs: ["get"]
         template: clusterrole.yaml
 
+  - it: should add annotations to ClusterRole and ClusterRoleBinding from rbac
+    set:
+      sources:
+        - service
+      rbac:
+        roleAnnotations:
+          example.com/role: "foo"
+        roleBindingAnnotations:
+          example.com/binding: "bar"
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/role: "foo"
+        template: clusterrole.yaml
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/binding: "bar"
+        template: clusterrolebinding.yaml
+
+  - it: should not add annotations by default
+    asserts:
+      - missing:
+          path: metadata.annotations
+        template: clusterrole.yaml
+      - missing:
+          path: metadata.annotations
+        template: clusterrolebinding.yaml
+
   - it: should not render RBAC when 'rbac.create' is false even if 'eventsEmit' is set
     set:
       rbac:
