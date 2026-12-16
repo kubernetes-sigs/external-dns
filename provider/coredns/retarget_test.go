@@ -26,11 +26,16 @@ import (
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/plan"
+	"sigs.k8s.io/external-dns/provider"
 	"sigs.k8s.io/external-dns/registry/txt"
 )
 
 // An etcd read error must not allow a second key to be created.
 type unavailableTXTClient struct {
+	*fakeETCDClient
+}
+
+type duplicateTXTClient struct {
 	*fakeETCDClient
 }
 
@@ -119,14 +124,21 @@ func (c unavailableTXTClient) GetServices(context.Context, string) ([]*Service, 
 
 func TestCoreDNSRetargetLookupError(t *testing.T) {
 	const name = "a-app.example.com"
-	client := unavailableTXTClient{&fakeETCDClient{services: map[string]Service{}}}
+	// A failed preflight lookup prevents writes for unrelated names too.
+	const keep = "/skydns/com/example/remove/aaaaaaaa"
+	client := unavailableTXTClient{&fakeETCDClient{services: map[string]Service{keep: {Host: "192.0.2.1", TargetStrip: 1}}}}
 	p := coreDNSProvider{client: client, coreDNSPrefix: defaultCoreDNSPrefix}
 	changes := &plan.Changes{
+		Create:    []*endpoint.Endpoint{endpoint.NewEndpoint("create.example.com", endpoint.RecordTypeA, "192.0.2.2")},
+		Delete:    []*endpoint.Endpoint{endpoint.NewEndpoint("remove.example.com", endpoint.RecordTypeA, "192.0.2.1")},
 		UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "old")},
 		UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "new")},
 	}
 	err := p.ApplyChanges(t.Context(), changes)
-	if !errors.Is(err, context.DeadlineExceeded) || len(client.services) != 0 {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, provider.SoftError) {
+		t.Fatalf("want retryable deadline error, got %v", err)
+	}
+	if len(client.services) != 1 || client.services[keep].Host != "192.0.2.1" || len(client.deletedKeys) != 0 {
 		t.Fatalf("read error = %v, stored keys = %d", err, len(client.services))
 	}
 }
@@ -156,5 +168,46 @@ func TestCoreDNSRetargetKnownOrMissingKey(t *testing.T) {
 				t.Fatalf("unexpected update: %s %q", k, svc.Text)
 			}
 		}
+	}
+}
+
+func (c duplicateTXTClient) GetServices(_ context.Context, prefix string) ([]*Service, error) {
+	// Return the larger key first to catch dependence on storage order.
+	return []*Service{
+		{Key: prefix + "bbbbbbbb", TargetStrip: 1, Text: "owner"},
+		{Key: prefix + "aaaaaaaa", TargetStrip: 1, Text: "owner"},
+	}, nil
+}
+
+func TestCoreDNSRetargetExistingDuplicates(t *testing.T) {
+	const name = "a-app.example.com"
+	const base = "/skydns/com/example/a-app/"
+	client := duplicateTXTClient{&fakeETCDClient{services: map[string]Service{
+		base + "aaaaaaaa": {Text: "owner", TargetStrip: 1},
+		base + "bbbbbbbb": {Text: "owner", TargetStrip: 1},
+	}}}
+	p := coreDNSProvider{client: client, coreDNSPrefix: defaultCoreDNSPrefix}
+	err := p.ApplyChanges(t.Context(), &plan.Changes{
+		UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "owner")},
+		UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL(name, endpoint.RecordTypeTXT, 60, "owner")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.services) != 2 || client.services[base+"aaaaaaaa"].TTL != 60 || client.services[base+"bbbbbbbb"].TTL != 0 || len(client.deletedKeys) != 0 {
+		t.Fatalf("expected one deterministic update without cleanup: %+v", client.services)
+	}
+}
+
+func TestCoreDNSRetargetIndependentLabels(t *testing.T) {
+	old := endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.1").WithLabel("192.0.2.1", "aaaaaaaa")
+	updated := endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.2")
+	p := coreDNSProvider{client: &fakeETCDClient{services: map[string]Service{}}, coreDNSPrefix: defaultCoreDNSPrefix}
+	err := p.ApplyChanges(t.Context(), &plan.Changes{UpdateOld: []*endpoint.Endpoint{old}, UpdateNew: []*endpoint.Endpoint{updated}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := old.Labels["192.0.2.2"]; ok {
+		t.Fatalf("update mutated old labels: %v", old.Labels)
 	}
 }
