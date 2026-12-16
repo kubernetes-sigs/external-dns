@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add values `rbac.roleAnnotations` and `rbac.roleBindingAnnotations` to set annotations on the `ClusterRole`/`Role` and `ClusterRoleBinding`/`RoleBinding`. [#XXXX](https://github.com/kubernetes-sigs/external-dns/pull/XXXX) @kiblik
+- Add values `rbac.roleAnnotations` and `rbac.roleBindingAnnotations` to set annotations on the `ClusterRole`/`Role` and `ClusterRoleBinding`/`RoleBinding`. [#7064](https://github.com/kubernetes-sigs/external-dns/pull/7064) @kiblik
 
 ## [v1.24.0] - 2026-11-09
 
