@@ -402,19 +402,19 @@ func (p coreDNSProvider) groupEndpoints(ctx context.Context, changes *plan.Chang
 	for i, ep := range changes.UpdateNew {
 		log.Debugf("Updating labels (%s) with old labels (%s)", ep.Labels, changes.UpdateOld[i].Labels)
 		old := changes.UpdateOld[i]
-		ep.Labels = old.Labels
+		ep.Labels = maps.Clone(old.Labels)
 		// A rebuilt registry TXT has no key prefix. A fresh prefix on each update
 		// would leave the previous ownership entry behind.
 		if ep.RecordType == endpoint.RecordTypeTXT && ep.DNSName == old.DNSName &&
 			p.needsStoredKeyLookup(old) && p.domainFilter.Match(ep.DNSName) && !p.dryRun {
 			keys, err := p.storedTXTKeys(ctx, old)
 			if err != nil {
-				return nil, err
+				return nil, provider.NewSoftErrorf("looking up TXT keys for %s: %w", old.DNSName, err)
 			}
 			if len(keys) > 0 {
-				labels := strings.Split(strings.TrimPrefix(keys[0], p.etcdKeyFor(ep.DNSName)+"/"), "/")
+				// Reuse a stable key without deleting pre-existing duplicates.
+				labels := strings.Split(strings.TrimPrefix(slices.Min(keys), p.etcdKeyFor(ep.DNSName)+"/"), "/")
 				reverse(labels)
-				ep.Labels = maps.Clone(old.Labels)
 				ep.WithLabel(randomPrefixLabel, strings.Join(labels, "."))
 			}
 		}
