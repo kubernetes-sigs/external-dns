@@ -4,7 +4,7 @@
   // The preset sets `fix` on direct Go deps, which overrides semanticCommitType.
   ignorePresets: [':semanticPrefixFixDepsChoreOthers'],
   semanticCommitType: 'chore',
-  // Grace period: skip releases younger than 7 days so freshly-shipped regressions (e.g. new golangci-lint sub-linter rules) land upstream first.
+  // Let fresh regressions get fixed upstream first.
   minimumReleaseAge: '3 days',
   // Hold the PR back entirely during the grace period instead of opening it with a blocking status check.
   internalChecksFilter: 'strict',
@@ -70,7 +70,7 @@
       customType: 'regex',
       managerFilePatterns: ['/^go\\.mod$/', '/^go\\.tool\\.mod$/', '/^cloudbuild\\.yaml$/'],
       matchStrings: [
-        '^go (?<currentValue>\\d+\\.\\d+\\.\\d+)\\s',
+        '\\ngo (?<currentValue>\\d+\\.\\d+\\.\\d+)\\s',
         'docker\\.io/library/golang:(?<currentValue>\\d+\\.\\d+\\.\\d+)-',
       ],
       datasourceTemplate: 'golang-version',
