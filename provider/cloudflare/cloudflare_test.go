@@ -3488,12 +3488,12 @@ func TestZoneServiceZoneIDByName(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 				"result":   nil,
 				"success":  false,
 				"errors":   []map[string]any{{"code": 500, "message": "internal server error"}},
 				"messages": []any{},
-			})
+			}))
 		}))
 		defer ts.Close()
 

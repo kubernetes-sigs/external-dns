@@ -12,14 +12,14 @@ require (
 	github.com/alecthomas/kingpin/v2 v2.4.0
 	github.com/aliyun/alibaba-cloud-sdk-go v1.63.107
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
-	github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue v1.21.28
-	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.0
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
+	github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue v1.21.29
+	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.1
 	github.com/aws/aws-sdk-go-v2/service/route53 v1.74.0
-	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.51.0
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.51.1
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
+	github.com/aws/smithy-go v1.30.0
 	github.com/bodgit/tsig v1.3.1
 	github.com/civo/civogo v0.9.0
 	// pinned: v7.8.0 dropped the dns.RecordResponseUnion discriminator, losing MX priority and SRV data
@@ -36,7 +36,7 @@ require (
 	github.com/joeig/go-powerdns/v3 v3.24.0
 	github.com/maxatome/go-testdeep v1.16.0
 	github.com/miekg/dns v1.1.74
-	github.com/openshift/api v0.0.0-20261209220216-4ba1742dd493
+	github.com/openshift/api v0.0.0-20261212112708-0310bd2fdb3b
 	github.com/openshift/client-go v0.0.0-20261117110410-e591d492769c
 	github.com/oracle/oci-go-sdk/v65 v65.133.0
 	github.com/ovh/go-ovh v1.10.0
@@ -56,7 +56,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
-	google.golang.org/api v0.317.0
+	google.golang.org/api v0.318.0
 	gopkg.in/ns1/ns1-go.v2 v2.18.0
 	istio.io/api v1.32.1
 	istio.io/client-go v1.32.1
@@ -70,7 +70,7 @@ require (
 )
 
 require (
-	cloud.google.com/go/auth v0.24.1-0.20261001053825-dbc26066f70a // indirect
+	cloud.google.com/go/auth v0.24.5 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.1 // indirect
 	github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1 // indirect
@@ -80,7 +80,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.49.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.49.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
@@ -126,8 +126,8 @@ require (
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/pprof v0.0.0-20250501235452-c0086092b71a // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
-	github.com/googleapis/enterprise-certificate-proxy v0.3.25 // indirect
-	github.com/googleapis/gax-go/v2 v2.27.0 // indirect
+	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
+	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
@@ -185,8 +185,8 @@ require (
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261012220534-4341edf3f941 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261118221215-c8830f628b3f // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect

@@ -126,7 +126,7 @@ func TestValidDomainfilter(t *testing.T) {
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			w.Header().Set(webhookapi.ContentTypeHeader, webhookapi.MediaTypeFormatAndVersion)
-			json.NewEncoder(w).Encode(domainFilter)
+			assert.NoError(t, json.NewEncoder(w).Encode(domainFilter))
 			return
 		}
 	}))
@@ -360,7 +360,8 @@ func TestAdjustEndpoints(t *testing.T) {
 		for _, e := range endpoints {
 			e.RecordTTL = 0
 		}
-		j, _ := json.Marshal(endpoints)
+		j, err := json.Marshal(endpoints)
+		assert.NoError(t, err)
 		w.Write(j)
 	}))
 	defer svr.Close()
@@ -407,7 +408,8 @@ func TestAdjustEndpoints_PreservesRefObjects(t *testing.T) {
 			if !assert.NoError(t, json.Unmarshal(b, &eps)) {
 				return
 			}
-			j, _ := json.Marshal(eps)
+			j, err := json.Marshal(eps)
+			assert.NoError(t, err)
 			w.Write(j)
 		}))
 	}

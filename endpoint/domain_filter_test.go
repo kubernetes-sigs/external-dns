@@ -866,8 +866,9 @@ func TestDomainFilterDeserializeError(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var deserialized DomainFilter
-			toJson, _ := json.Marshal(tt.serialized)
-			err := json.Unmarshal(toJson, &deserialized)
+			toJson, err := json.Marshal(tt.serialized)
+			require.NoError(t, err)
+			err = json.Unmarshal(toJson, &deserialized)
 			require.EqualError(t, err, tt.expectedError)
 		})
 	}
