@@ -22,7 +22,7 @@ jobs:
 
       # Runs against the checkout so fork PRs are covered; lists every update Renovate would open without opening any.
       - name: Dry-run renovate against this PR
-        uses: docker://ghcr.io/renovatebot/renovate:45.30.3@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
+        uses: docker://ghcr.io/renovatebot/renovate:45.39.1@sha256:5e7453bef0817962fcd2043a2f7a898bd21c182974b1f079708df7b01ad69141
         with:
           args: --platform=local --dry-run=lookup
         env:
