@@ -2927,6 +2927,39 @@ func TestAWSCanonicalHostedZone(t *testing.T) {
 	assert.Empty(t, zone, "no canonical zone should be returned for a non-aws hostname")
 }
 
+func TestAWSEnvoyProxyAliases(t *testing.T) {
+	tests := []struct {
+		target string
+		zoneID string
+	}{
+		{"internal-example.elb-proxy.eu-west-1.on.aws", "Z10477853N8PDW774XJJ3"},
+		{"dualstack.example.elb-proxy.us-east-1.on.aws", "Z04941722LM080WCEOA09"},
+		{"example.elb-proxy.unknown-1.on.aws", ""},
+		{"example.other.eu-west-1.on.aws", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			p := &AWSProvider{}
+			record := endpoint.NewEndpoint("app.example.org", endpoint.RecordTypeCNAME, tt.target)
+			records, err := p.AdjustEndpoints([]*endpoint.Endpoint{record})
+			require.NoError(t, err)
+			if tt.zoneID == "" {
+				require.Len(t, records, 1)
+				assert.Equal(t, endpoint.RecordTypeCNAME, records[0].RecordType)
+				assert.Empty(t, isAWSAlias(records[0]))
+				return
+			}
+			require.Len(t, records, 2)
+			assert.Equal(t, endpoint.RecordTypeA, records[0].RecordType)
+			assert.Equal(t, endpoint.RecordTypeAAAA, records[1].RecordType)
+			for _, alias := range records {
+				assert.Equal(t, tt.zoneID, isAWSAlias(alias))
+				assert.Equal(t, endpoint.Targets{tt.target}, alias.Targets)
+			}
+		})
+	}
+}
+
 func TestAWSCanonicalHostedZoneNotExist(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)

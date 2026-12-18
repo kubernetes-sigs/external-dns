@@ -244,6 +244,22 @@ var canonicalHostedZones = map[string]string{
 	"elb.af-south-1.amazonaws.com":        "Z203XCE67M25HM",
 	"elb.il-central-1.amazonaws.com":      "Z0313266YDI6ZRHTGQY4",
 	"elb.eusc-de-east-1.amazonaws.eu":     "Z083927214YZ13IELVBCU",
+	// GetProxy returns the DNS name but not the alias zone ID. The Route 53
+	// console supplies these regional IDs in r53-alias-ELB_PROXY.
+	"elb-proxy.ap-east-1.on.aws":      "Z09348066QJDCM596BQ",
+	"elb-proxy.ap-northeast-1.on.aws": "Z06409711VWU0M26NGBW5",
+	"elb-proxy.ap-south-1.on.aws":     "Z06223792SUUGAL0ODQAJ",
+	"elb-proxy.ap-southeast-1.on.aws": "Z0125044J9XIE80JG77D",
+	"elb-proxy.ap-southeast-2.on.aws": "Z0102817TLU7RBRIKRUP",
+	"elb-proxy.ap-southeast-5.on.aws": "Z01282173RJ1FOQI38B86",
+	"elb-proxy.ap-southeast-7.on.aws": "Z09283851EXQ7GFDW8038",
+	"elb-proxy.eu-central-1.on.aws":   "Z03365632C17IWPT9ZPGZ",
+	"elb-proxy.eu-north-1.on.aws":     "Z02043211X16LT1E6GX8X",
+	"elb-proxy.eu-south-2.on.aws":     "Z066362438NT779VIKPR",
+	"elb-proxy.eu-west-1.on.aws":      "Z10477853N8PDW774XJJ3",
+	"elb-proxy.us-east-1.on.aws":      "Z04941722LM080WCEOA09",
+	"elb-proxy.us-east-2.on.aws":      "Z0624349K6R19Y9PFLQ0",
+	"elb-proxy.us-west-2.on.aws":      "Z0934503HITYG7LIJ4RP",
 	// Global Accelerator
 	"awsglobalaccelerator.com": "Z2BJ6XQ5FK7U4H",
 	// Cloudfront and AWS API Gateway edge-optimized endpoints
@@ -1450,7 +1466,7 @@ func isAWSAlias(ep *endpoint.Endpoint) string {
 // canonicalHostedZone returns the matching canonical zone for a given hostname.
 func canonicalHostedZone(hostname string) string {
 	// strings.HasSuffix is optimized for this specific task and avoids the overhead associated with compiling and executing a regular expression.
-	if strings.HasSuffix(hostname, "aws.com") || strings.HasSuffix(hostname, "aws.com.cn") || strings.HasSuffix(hostname, "aws.eu") || strings.HasSuffix(hostname, "tor.com") || strings.HasSuffix(hostname, "ont.com") || strings.HasSuffix(hostname, "ont.net") {
+	if strings.HasSuffix(hostname, "aws.com") || strings.HasSuffix(hostname, "aws.com.cn") || strings.HasSuffix(hostname, "aws.eu") || strings.HasSuffix(hostname, ".on.aws") || strings.HasSuffix(hostname, "tor.com") || strings.HasSuffix(hostname, "ont.com") || strings.HasSuffix(hostname, "ont.net") {
 		parts := strings.Split(hostname, ".")
 		// iterate from the second-last part (zone) towards the beginning
 		for i := len(parts) - 2; i >= 0; i-- {
