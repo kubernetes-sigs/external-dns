@@ -17,6 +17,7 @@ limitations under the License.
 package endpoint_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -150,6 +151,20 @@ func TestEndpointsForHostsAndTargets(t *testing.T) {
 				endpoint.NewEndpoint("a.example.com", endpoint.RecordTypeA, "192.168.1.1"),
 				endpoint.NewEndpoint("z.example.com", endpoint.RecordTypeA, "192.168.1.1"),
 			},
+		},
+		{
+			name:      "skips hostname with overlong label while keeping valid hostnames",
+			hostnames: []string{strings.Repeat("a", 64) + ".example.com", "ok.example.com"},
+			targets:   []string{"1.2.3.4"},
+			expected: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("ok.example.com", endpoint.RecordTypeA, "1.2.3.4"),
+			},
+		},
+		{
+			name:      "all hostnames have overlong labels",
+			hostnames: []string{strings.Repeat("a", 64) + ".example.com"},
+			targets:   []string{"1.2.3.4"},
+			expected:  []*endpoint.Endpoint{},
 		},
 	}
 
