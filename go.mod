@@ -1,6 +1,6 @@
 module sigs.k8s.io/external-dns
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0
