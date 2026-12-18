@@ -1,0 +1,31 @@
+name: Renovate validate
+
+on:
+  pull_request:
+    paths:
+      - '.github/renovate.json5'
+      - '.github/workflows/renovate-validate.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  renovate-validate:
+    # renovatebot image is Docker-based; ubuntu-slim has no Docker runtime.
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Runs against the checkout so fork PRs are covered; lists every update Renovate would open without opening any.
+      - name: Dry-run renovate against this PR
+        uses: docker://ghcr.io/renovatebot/renovate:45.39.1@sha256:5e7453bef0817962fcd2043a2f7a898bd21c182974b1f079708df7b01ad69141
+        with:
+          args: --platform=local --dry-run=lookup
+        env:
+          LOG_LEVEL: debug
+          # Without it, golang-version lookups are rate-limited and the job stays green with no updates.
+          GITHUB_COM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
