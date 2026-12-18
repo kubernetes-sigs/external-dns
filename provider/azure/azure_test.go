@@ -551,6 +551,42 @@ func TestAzureNameFilter(t *testing.T) {
 	validateAzureEndpoints(t, actual, expected)
 }
 
+func TestAzureGetDomainFilter(t *testing.T) {
+	t.Run("lists managed zones", func(t *testing.T) {
+		zonesClient := newMockZonesClient([]*dns.Zone{
+			createMockZone("example.com", "/dnszones/example.com"),
+			createMockZone("other.org", "/dnszones/other.org"),
+		})
+		p := &AzureProvider{
+			domainFilter:   endpoint.NewDomainFilter([]string{"example.com"}),
+			zoneNameFilter: endpoint.NewDomainFilter(nil),
+			zonesClient:    &zonesClient,
+			zonesCache:     blueprint.NewZoneCache[[]dns.Zone](0),
+		}
+
+		filter := p.GetDomainFilter()
+
+		assert.True(t, filter.Match("example.com"))
+		assert.True(t, filter.Match("sub.example.com"))
+		assert.False(t, filter.Match("a-example.com"), "apex ownership TXT is outside the zone")
+		assert.False(t, filter.Match("other.org"), "zone excluded by --domain-filter")
+	})
+
+	t.Run("matches everything on list error", func(t *testing.T) {
+		zonesClient := mockZonesClient{
+			pagingHandler: azcoreruntime.PagingHandler[dns.ZonesClientListByResourceGroupResponse]{
+				More: func(dns.ZonesClientListByResourceGroupResponse) bool { return false },
+				Fetcher: func(context.Context, *dns.ZonesClientListByResourceGroupResponse) (dns.ZonesClientListByResourceGroupResponse, error) {
+					return dns.ZonesClientListByResourceGroupResponse{}, errors.New("failed to list zones")
+				},
+			},
+		}
+		p := &AzureProvider{zonesClient: &zonesClient, zonesCache: blueprint.NewZoneCache[[]dns.Zone](0)}
+
+		assert.True(t, p.GetDomainFilter().Match("anything.example.org"))
+	})
+}
+
 func TestAzureApplyChangesZoneName(t *testing.T) {
 	recordsClient := mockRecordSetsClient{}
 
