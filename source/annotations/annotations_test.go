@@ -21,6 +21,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	logtest "sigs.k8s.io/external-dns/internal/testutils/log"
 )
@@ -189,4 +190,69 @@ func TestResolveLegacyAnnotations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWarnIgnoredLegacyAnnotations(t *testing.T) {
+	legacy := map[string]string{LegacyAnnotationPrefix + "hostname": "example.org"}
+	const msg = "--enable-legacy-annotation-prefix"
+	warnedIgnoredLegacy.Clear()
+
+	t.Run("warns once per object", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "warn-once", "uid-once", legacy)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "warn-once", "uid-once", legacy)
+		require.Len(t, hook.AllEntries(), 1)
+		assert.Contains(t, hook.LastEntry().Message, "Ingress default/warn-once")
+		assert.Contains(t, hook.LastEntry().Message, msg)
+	})
+
+	t.Run("warns for each object and again when recreated", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "first", "uid-first", legacy)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "second", "uid-second", legacy)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "first", "uid-first", legacy)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "first", "uid-first-recreated", legacy)
+		require.Len(t, hook.AllEntries(), 3)
+		assert.Contains(t, hook.AllEntries()[0].Message, "Ingress default/first")
+		assert.Contains(t, hook.AllEntries()[1].Message, "Ingress default/second")
+		assert.Contains(t, hook.AllEntries()[2].Message, "Ingress default/first")
+	})
+
+	t.Run("same kind and name in different groups warn separately", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Gateway", "default", "gw", "uid-gateway-api", legacy)
+		WarnIgnoredLegacyAnnotations("Gateway", "default", "gw", "uid-istio", legacy)
+		WarnIgnoredLegacyAnnotations("Gateway", "default", "gw", "uid-gateway-api", legacy)
+		WarnIgnoredLegacyAnnotations("Gateway", "default", "gw", "uid-istio", legacy)
+		require.Len(t, hook.AllEntries(), 2)
+	})
+
+	t.Run("cluster-scoped objects have no namespace separator", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Node", "", "my-node", "uid-node", legacy)
+		require.Len(t, hook.AllEntries(), 1)
+		assert.Contains(t, hook.LastEntry().Message, "Node my-node:")
+	})
+
+	t.Run("silent without legacy annotations", func(t *testing.T) {
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "configured", "uid-1", map[string]string{HostnameKey: "example.org"})
+		assert.Empty(t, hook.AllEntries())
+	})
+
+	t.Run("silent when the configured prefix is the legacy one", func(t *testing.T) {
+		SetAnnotationPrefix(LegacyAnnotationPrefix)
+		t.Cleanup(func() { SetAnnotationPrefix(DefaultAnnotationPrefix) })
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "legacy-configured", "uid-1", legacy)
+		assert.Empty(t, hook.AllEntries())
+	})
+
+	t.Run("silent when the legacy prefix is enabled", func(t *testing.T) {
+		SetLegacyAnnotationPrefix(LegacyAnnotationPrefix)
+		t.Cleanup(func() { SetLegacyAnnotationPrefix("") })
+		hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
+		WarnIgnoredLegacyAnnotations("Ingress", "default", "legacy-enabled", "uid-1", legacy)
+		assert.Empty(t, hook.AllEntries())
+	})
 }

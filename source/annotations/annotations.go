@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	log "github.com/sirupsen/logrus"
+	"k8s.io/utils/lru"
 )
 
 const (
@@ -48,6 +49,9 @@ const (
 	TtlSuffix                   = "ttl"
 )
 
+// warnedIgnoredLegacySize bounds the objects remembered by WarnIgnoredLegacyAnnotations.
+const warnedIgnoredLegacySize = 4096
+
 var (
 	// AnnotationKeyPrefix is set on all annotations consumed by external-dns (outside of user templates)
 	// to provide easy filtering. Can be customized via SetAnnotationPrefix.
@@ -55,6 +59,11 @@ var (
 
 	// legacyAnnotationPrefix is an additional prefix accepted by ResolveLegacyAnnotations. Empty means disabled.
 	legacyAnnotationPrefix string
+
+	// warnedIgnoredLegacy keeps WarnIgnoredLegacyAnnotations to one line per object, as informers
+	// run their transform on every update and resync. It is keyed by UID, so a recreated object warns
+	// again, and is bounded so object churn cannot grow it.
+	warnedIgnoredLegacy = lru.New(warnedIgnoredLegacySize)
 
 	// AzureTagsKey The annotation used for Azure DNS record tags
 	AzureTagsKey = AnnotationKeyPrefix + AzureTagsSuffix
@@ -170,4 +179,31 @@ func ResolveLegacyAnnotations(kind, namespace, name string, anns map[string]stri
 		}
 	}
 	return modified
+}
+
+// WarnIgnoredLegacyAnnotations logs once per object that its legacy-prefixed annotations are not read.
+// Without it, an upgrade past v0.22.0 only shows as "All records are already up to date".
+func WarnIgnoredLegacyAnnotations(kind, namespace, name, uid string, anns map[string]string) {
+	if legacyAnnotationPrefix != "" {
+		return
+	}
+	for key := range anns {
+		if strings.HasPrefix(key, LegacyAnnotationPrefix) && !strings.HasPrefix(key, AnnotationKeyPrefix) {
+			// UIDs are unique across kinds and change when an object is recreated, so they make the
+			// key; kinds outside the client-go scheme can share a Kind name (Gateway API and Istio).
+			ref := name
+			if namespace != "" {
+				ref = namespace + "/" + name
+			}
+			seenKey := uid
+			if seenKey == "" {
+				seenKey = kind + "/" + ref
+			}
+			if _, ok := warnedIgnoredLegacy.Get(seenKey); !ok {
+				warnedIgnoredLegacy.Add(seenKey, struct{}{})
+				log.Warnf("%s %s: ignoring annotations with the legacy prefix %s; use %s or set --enable-legacy-annotation-prefix", kind, ref, LegacyAnnotationPrefix, AnnotationKeyPrefix)
+			}
+			return
+		}
+	}
 }
