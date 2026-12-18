@@ -66,6 +66,12 @@ type TXTRegistry struct {
 	// ApplyChanges() can skip re-creating them. See the struct below for details.
 	existingTXTs *existingTXTs
 
+	// A provider can accept an update but discard a TXT its domain filter did
+	// not rule out. Track accepted attempts until a provider read confirms
+	// the TXT exists or the record is gone.
+	migrationTXTUpdates sets.Set[recordKey]
+	migrationTXTWarned  sets.Set[recordKey]
+
 	// domainFilter is read once per sync in Records(): AWS lists its hosted zones on each GetDomainFilter() call.
 	domainFilter endpoint.DomainFilterInterface
 
@@ -185,6 +191,8 @@ func newRegistry(provider provider.Provider, txtPrefix, txtSuffix, ownerID strin
 		txtEncryptAESKey:    txtEncryptAESKey,
 		oldOwnerID:          oldOwnerID,
 		existingTXTs:        newExistingTXTs(),
+		migrationTXTUpdates: sets.New[recordKey](),
+		migrationTXTWarned:  sets.New[recordKey](),
 		warned:              onceWarner{seen: sets.New[string]()},
 	}, nil
 }
@@ -260,6 +268,7 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 		im.existingTXTs.add(record)
 	}
 
+	activeMigrations := sets.New[recordKey]()
 	for _, ep := range endpoints {
 		if ep.Labels == nil {
 			ep.Labels = endpoint.NewLabels()
@@ -291,11 +300,6 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			}
 		}
 
-		// Handle both new and old registry format with the preference for the new one
-		if !labelsExist && ep.RecordType != endpoint.RecordTypeAAAA {
-			key.RecordType = ""
-			labels, labelsExist = labelMap[key]
-		}
 		if labelsExist {
 			maps.Copy(ep.Labels, labels)
 		}
@@ -306,19 +310,32 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 			ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 		}
 
-		// TODO: remove this migration logic in some future release
-		// Handle the migration of TXT records created before the new format (introduced in v0.12.0).
-		// The migration is done for the TXT records owned by this instance only.
+		// Fill in a missing current-format TXT for endpoints this instance already owns.
 		if len(im.existingTXTs.entries) > 0 && ep.Labels[endpoint.OwnerLabelKey] == im.ownerID {
 			if plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
 				// Name only: rendering the value would encrypt every owned record's labels on each call.
 				if txtName, ok := im.txtRecordName(ep); ok && !im.existingTXTs.has(txtName, ep.SetIdentifier) {
-					// The provider drops a TXT outside its zones, so a forced update would repeat on every sync.
-					if !im.txtOutsideZones(ep.DNSName, txtName) {
+					migrationKey := recordKey{dnsName: txtName, setIdentifier: ep.SetIdentifier}
+					if im.migrationTXTUpdates.Has(migrationKey) {
+						activeMigrations.Insert(migrationKey)
+						if !im.migrationTXTWarned.Has(migrationKey) {
+							log.Warnf("Suppressing retry of legacy TXT migration for %q (set identifier %q): TXT record still missing after provider accepted the update",
+								txtName, ep.SetIdentifier)
+							im.migrationTXTWarned.Insert(migrationKey)
+						}
+					} else if !im.txtOutsideZones(ep.DNSName, txtName) {
 						ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
 					}
 				}
 			}
+		}
+	}
+
+	// Only a fresh provider read can confirm migration completion or deletion.
+	for key := range im.migrationTXTUpdates {
+		if !activeMigrations.Has(key) {
+			im.migrationTXTUpdates.Delete(key)
+			im.migrationTXTWarned.Delete(key)
 		}
 	}
 
@@ -347,6 +364,25 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		Delete:    endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.Delete),
 	}
 
+	// Track legacy TXT migrations only after the provider accepts the update.
+	// Some providers silently discard a generated TXT outside their hosted zone,
+	// while still applying the associated record update.
+	// Records marks the old endpoint. Copying ProviderSpecific from the new
+	// endpoint when generating its TXT does not carry that marker forward.
+	pendingMigrationTXTUpdates := sets.New[recordKey]()
+	for _, r := range filteredChanges.UpdateOld {
+		forceUpdate, ok := r.GetProviderSpecificProperty(providerSpecificForceUpdate)
+		if !ok || forceUpdate != "true" {
+			continue
+		}
+		txtName, ok := im.txtRecordName(r)
+		if !ok || im.existingTXTs.has(txtName, r.SetIdentifier) {
+			continue
+		}
+		migrationKey := recordKey{dnsName: txtName, setIdentifier: r.SetIdentifier}
+		pendingMigrationTXTUpdates.Insert(migrationKey)
+	}
+
 	for _, r := range filteredChanges.Create {
 		if r.Labels == nil {
 			r.Labels = make(map[string]string)
@@ -365,7 +401,6 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 	}
 
 	for _, r := range filteredChanges.Delete {
-		// !!! After migration to the new TXT registry format we can drop records in old format here!!!
 		filteredChanges.Delete = append(filteredChanges.Delete, im.generateTXTRecordForRemoval(r)...)
 
 		if im.cacheInterval > 0 {
@@ -391,7 +426,21 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		}
 	}
 
-	return im.provider.ApplyChanges(ctx, filteredChanges)
+	if err := im.provider.ApplyChanges(ctx, filteredChanges); err != nil {
+		if len(pendingMigrationTXTUpdates) > 0 {
+			// The cache was updated optimistically above. Force a provider read on
+			// retry so a failed migration is not mistaken for a completed one.
+			im.recordsCache = nil
+		}
+		return err
+	}
+	if im.migrationTXTUpdates == nil && len(pendingMigrationTXTUpdates) > 0 {
+		im.migrationTXTUpdates = sets.New[recordKey]()
+	}
+	for migrationKey := range pendingMigrationTXTUpdates {
+		im.migrationTXTUpdates.Insert(migrationKey)
+	}
+	return nil
 }
 
 // AdjustEndpoints modifies the endpoints as needed by the specific provider
