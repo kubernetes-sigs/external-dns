@@ -5,8 +5,6 @@ on:
     paths:
       - 'go.mod'
       - 'go.sum'
-      - 'go.tool.mod'
-      - 'go.tool.sum'
       - '.licenserc.yaml'
       - '.github/workflows/license-check.yml'
 

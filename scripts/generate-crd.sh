@@ -43,11 +43,10 @@ if [[ "${1:-}" == "--chart" ]]; then
     COPY_TO_CHART=true
 fi
 
-# Define tool commands (using tools from go.tool.mod)
-CONTROLLER_GEN="go tool -modfile=go.tool.mod controller-gen"
-YQ="go tool -modfile=go.tool.mod yq"
-YAMLFMT="go tool -modfile=go.tool.mod yamlfmt"
-CRDOC="go tool -modfile=go.tool.mod crdoc"
+CONTROLLER_GEN="controller-gen"
+YQ="yq"
+YAMLFMT="yamlfmt"
+CRDOC="crdoc"
 
 echo " Generating CRDs using controller-gen..."
 

@@ -29,16 +29,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install YQ
-        uses: action-stars/install-tool-from-github-release@1fa61c3bea52eca3bcdb1f5c961a3b113fe7fa54 # v0.2.6
+      - name: Set up dev environment
+        uses: ./.github/actions/dev-env
         with:
-          github_token: ${{ github.token }}
-          owner: mikefarah
-          repository: yq
-          extract: false
-          filename_format: "{name}_{os}_{arch}"
-          check_command: yq --version
-          version: latest
+          cache-scope: release-chart
 
       - name: Install MDQ
         uses: action-stars/install-tool-from-github-release@1fa61c3bea52eca3bcdb1f5c961a3b113fe7fa54 # v0.2.6
@@ -143,11 +137,6 @@ jobs:
         run: |
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
-
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.2
 
       - name: Install chart-releaser
         uses: helm/chart-releaser-action@92c6b97fa9f664492a2592e0d1d80bc6bf378957 # v1.9.0

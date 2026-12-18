@@ -6,7 +6,6 @@ header:
 dependency:
   files:
     - go.mod
-    - go.tool.mod
   licenses:
     # license-eye can't detect these because the module ships its license as
     # LICENSE.md (or lowercase license.md) instead of a bare LICENSE file.
