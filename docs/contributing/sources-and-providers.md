@@ -204,6 +204,9 @@ All providers live in package `provider`.
 * `AzureProvider`: returns and creates DNS records in Azure DNS
 * `InMemoryProvider`: Keeps a list of records in local memory
 
+When adding a record type, test that `Records` returns it after `ApplyChanges` creates it.
+If the provider filters out that type when listing records, the planner keeps requesting creates and cannot plan updates or deletions.
+
 ### Implementing GetDomainFilter
 
 `GetDomainFilter()` is a method on the `Provider` interface. The default implementation in
