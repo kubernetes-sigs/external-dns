@@ -50,7 +50,7 @@ import (
 // +externaldns:source:namespace=
 // +externaldns:source:fqdn-template=false
 // +externaldns:source:events=false
-// +externaldns:source:provider-specific=false
+// +externaldns:source:provider-specific=true
 type webhookSource struct {
 	webhooks []*webhookClient
 }
