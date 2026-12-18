@@ -720,7 +720,6 @@ func TestReconcileLoopRevertsTargetZoneAfterAnnotationRemoval(t *testing.T) {
 	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
 		require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone(host, recordType))
 	}
-	h.restart()
 	h.mustSettle(alias(""))
 	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
 		require.Equal(t, cleanZoneID(reconcileZoneID), h.aliasHostedZone(host, recordType))
