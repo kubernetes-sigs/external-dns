@@ -250,19 +250,20 @@ func (t Targets) Len() int {
 	return len(t)
 }
 
-// Less reports whether target i sorts before target j, using IP-aware comparison for valid addresses.
+// Less orders IP addresses numerically before all other targets, which sort lexicographically.
 func (t Targets) Less(i, j int) bool {
-	ipi, err := netip.ParseAddr(t[i])
-	if err != nil {
-		return t[i] < t[j]
-	}
+	ipI, errI := netip.ParseAddr(t[i])
+	ipJ, errJ := netip.ParseAddr(t[j])
 
-	ipj, err := netip.ParseAddr(t[j])
-	if err != nil {
+	switch {
+	case errI == nil && errJ == nil:
+		return ipI.Less(ipJ)
+	case errI != nil && errJ != nil:
 		return t[i] < t[j]
+	default:
+		// Comparing IPs to hostnames as strings would break transitivity.
+		return errI == nil
 	}
-
-	return ipi.String() < ipj.String()
 }
 
 // Swap exchanges targets at positions i and j, satisfying sort.Interface.
@@ -342,10 +343,9 @@ func (t Targets) IsLess(o Targets) bool {
 				log.WithFields(logFields).Debugf("Couldn't parse %s as an IP address: %v", e, err)
 			}
 
-			// If both targets are valid IP addresses, use the built-in Less() function to do the comparison.
-			// If one is a valid IP and the other is not, prefer the IP address (consider it "less").
-			// If neither is a valid IP, use lexicographical string comparison to determine which string sorts first alphabetically.
 			switch {
+			case ipA.IsValid() && ipA == ipB:
+				continue
 			case ipA.IsValid() && ipB.IsValid():
 				return ipA.Less(ipB)
 			case ipA.IsValid() && !ipB.IsValid():
