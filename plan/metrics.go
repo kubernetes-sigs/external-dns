@@ -36,10 +36,18 @@ var (
 		},
 		[]string{"record_type", "owner", "foreign_owner", "domain"},
 	)
+	recordTypeConflictsTotal = metrics.NewCounterWithOpts(
+		prometheus.CounterOpts{
+			Subsystem: "plan",
+			Name:      "cname_conflicts_discarded_total",
+			Help:      "Number of domains where CNAME candidates were discarded because other record types were present.",
+		},
+	)
 )
 
 func init() {
 	metrics.RegisterMetric.MustRegister(registryOwnerMismatchPerSync)
+	metrics.RegisterMetric.MustRegister(recordTypeConflictsTotal)
 }
 
 // recordOwnerMismatch increments the per-sync gauge for a single skipped record due to an
