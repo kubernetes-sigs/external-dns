@@ -202,7 +202,7 @@ func isValidRecordSet(recordSet *dns.ResourceRecordSet) bool {
 				return false
 			}
 		}
-	case endpoint.RecordTypeA, endpoint.RecordTypeTXT:
+	case endpoint.RecordTypeA, endpoint.RecordTypeTXT, endpoint.RecordTypeTLSA:
 		if slices.ContainsFunc(recordSet.Rrdatas, hasTrailingDot) {
 			return false
 		}
@@ -277,6 +277,7 @@ func TestGoogleRecords(t *testing.T) {
 		endpoint.NewEndpointWithTTL("list-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, endpoint.TTL(1), "1.2.3.4"),
 		endpoint.NewEndpointWithTTL("list-test.zone-2.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, endpoint.TTL(2), "8.8.8.8"),
 		endpoint.NewEndpointWithTTL("list-test-alias.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeCNAME, endpoint.TTL(3), "foo.elb.amazonaws.com"),
+		endpoint.NewEndpointWithTTL("_443._tcp.list-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeTLSA, 600, "3 1 1 "+strings.Repeat("ab", 32)),
 	}
 
 	provider := newGoogleProvider(t, endpoint.NewDomainFilter([]string{"ext-dns-test-2.gcp.zalan.do."}), provider.NewZoneIDFilter([]string{""}), false, originalEndpoints, nil, nil)
@@ -866,7 +867,7 @@ func clearGoogleRecords(t *testing.T, provider *GoogleProvider, zone string) {
 	provider.resourceRecordSetsClient.List(provider.project, zone).Pages(t.Context(), func(resp *dns.ResourceRecordSetsListResponse) error {
 		for _, r := range resp.Rrsets {
 			switch r.Type {
-			case endpoint.RecordTypeA, endpoint.RecordTypeCNAME:
+			case endpoint.RecordTypeA, endpoint.RecordTypeCNAME, endpoint.RecordTypeTLSA:
 				recordSets = append(recordSets, r)
 			}
 		}
