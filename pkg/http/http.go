@@ -20,7 +20,11 @@ package http
 
 import (
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -90,4 +94,22 @@ func NewInstrumentedTransport(next http.RoundTripper) http.RoundTripper {
 	}
 
 	return &CustomRoundTripper{next: next}
+}
+
+// NormalizedHost returns the host:port of u in one spelling, so that URLs
+// naming the same server share one identity: lower case, no trailing dot,
+// canonical IP form, and the scheme's default port spelled out.
+func NormalizedHost(u *url.URL) string {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(host, port)
 }
