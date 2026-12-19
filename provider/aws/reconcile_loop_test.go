@@ -136,10 +136,10 @@ func newReconcileLoop(t *testing.T, cfg *externaldns.Config, policyName string, 
 // restart rebuilds the provider and registry on the same Route 53 state, the way changing a
 // CLI flag such as --aws-prefer-cname does in production: a fresh process with empty caches,
 // not a mutated field. Ownership then has to be recovered from what is in the zone.
-func (h *reconcileLoop) restart() {
+func (h *reconcileLoop) restart(preferCNAME bool) {
 	h.t.Helper()
 	restarted := *h.prov
-	restarted.preferCNAME = false
+	restarted.preferCNAME = preferCNAME
 	restarted.zonesCache = blueprint.NewZoneCache[map[string]*profiledZone](1 * time.Minute)
 	restarted.failedChangesQueue = make(map[string]Route53Changes)
 	h.prov = &restarted
@@ -168,6 +168,7 @@ func (h *reconcileLoop) runOnce(desired []*endpoint.Endpoint) (*plan.Changes, er
 	if err != nil {
 		return nil, fmt.Errorf("registry.AdjustEndpoints: %w", err)
 	}
+
 	p := &plan.Plan{
 		Policies:       []plan.Policy{h.policy},
 		Current:        current,
@@ -751,7 +752,7 @@ func TestReconcileLoopKeepsOwnershipWhenPreferCNAMEIsDropped(t *testing.T) {
 
 			// Dropping the flag restarts the process, so rebuild the provider and
 			// registry on the same zone rather than mutating the field in place.
-			h.restart()
+			h.restart(false)
 
 			h.mustSettle(desired)
 
