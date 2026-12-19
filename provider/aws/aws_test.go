@@ -1741,6 +1741,32 @@ func TestAWSChangesByZones(t *testing.T) {
 	})
 }
 
+func TestAWSChangesByZonesIgnoresCase(t *testing.T) {
+	changes := Route53Changes{
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("app.Extdns-Test.internal"), TTL: aws.Int64(1),
+			},
+		},
+	}
+
+	zones := map[string]*profiledZone{
+		"extdns-test": {
+			profile: defaultAWSProfile,
+			zone: &route53types.HostedZone{
+				Id:     aws.String("extdns-test"),
+				Name:   aws.String("extdns-test.internal."),
+				Config: &route53types.HostedZoneConfig{PrivateZone: true},
+			},
+		},
+	}
+
+	got := changesByZone(zones, changes)
+	require.Len(t, got, 1)
+	validateAWSChangeRecords(t, got["extdns-test"], changes)
+}
+
 func TestAWSChangesByZonesHostedZoneIDPin(t *testing.T) {
 	zones := map[string]*profiledZone{
 		"pub-a-my-com": {
@@ -2979,6 +3005,10 @@ func TestAWSSuitableZones(t *testing.T) {
 		{"foo.bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
 		{"foo.example.org.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
 		{"foo.kubernetes.io.", nil},
+
+		// DNS names are case-insensitive
+		{"foo.Example.ORG.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
+		{"Foo.Bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
 	} {
 		suitableZones := suitableZones(tc.hostname, zones)
 		sort.Slice(suitableZones, func(i, j int) bool {
