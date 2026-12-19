@@ -1380,6 +1380,9 @@ func suitableZones(hostname string, zones map[string]*profiledZone) []*profiledZ
 	var matchingZones []*profiledZone
 	var publicZone *profiledZone
 
+	// DNS names are case-insensitive and Route53 returns zone names in lower case.
+	hostname = strings.ToLower(hostname)
+
 	for _, z := range zones {
 		if *z.zone.Name == hostname || strings.HasSuffix(hostname, "."+*z.zone.Name) {
 			if z.zone.Config == nil || !z.zone.Config.PrivateZone {
