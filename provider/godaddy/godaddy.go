@@ -424,11 +424,8 @@ func (p *GDProvider) changeAllRecords(endpoints []gdEndpoint, zoneRecords []*gdR
 			log.Debugf("Skipping record %s because no hosted zone matching record DNS Name was detected", dnsName)
 		} else {
 			dnsName = strings.TrimSuffix(dnsName, "."+zone)
-			if dnsName == zone {
-				dnsName = ""
-			}
-
-			if e.endpoint.RecordType == endpoint.RecordTypeA && (len(dnsName) == 0) {
+			// GoDaddy names apex records "@" for every type.
+			if dnsName == zone || dnsName == "" {
 				dnsName = "@"
 			}
 
