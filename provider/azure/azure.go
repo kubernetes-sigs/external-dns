@@ -228,6 +228,21 @@ func (p *AzureProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endp
 	return endpoints, nil
 }
 
+// GetDomainFilter returns a domain filter matching the zones the provider manages.
+// The TXT registry uses it to skip ownership records outside every zone.
+func (p *AzureProvider) GetDomainFilter() endpoint.DomainFilterInterface {
+	zones, err := p.zones(context.Background())
+	if err != nil {
+		log.Errorf("failed to list Azure DNS zones for domain filter: %v", err)
+		return &endpoint.DomainFilter{}
+	}
+	zoneNames := make([]string, 0, len(zones))
+	for _, z := range zones {
+		zoneNames = append(zoneNames, *z.Name)
+	}
+	return endpoint.NewDomainFilter(zoneNames)
+}
+
 func (p *AzureProvider) zones(ctx context.Context) ([]dns.Zone, error) {
 	if !p.zonesCache.Expired() {
 		cachedZones := p.zonesCache.Get()
