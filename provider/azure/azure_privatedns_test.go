@@ -23,6 +23,7 @@ import (
 
 	azcoreruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	privatedns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"sigs.k8s.io/external-dns/provider/blueprint"
@@ -32,15 +33,25 @@ import (
 	"sigs.k8s.io/external-dns/provider"
 )
 
-const (
-	recordTTL = 300
-)
-
 // mockPrivateZonesClient implements the methods of the Azure Private DNS Zones Client which are used in the Azure Private DNS Provider
 // and returns static results which are defined per test
 type mockPrivateZonesClient struct {
 	pagingHandler azcoreruntime.PagingHandler[privatedns.PrivateZonesClientListByResourceGroupResponse]
 }
+
+// mockPrivateRecordSetsClient implements the methods of the Azure Private DNS RecordSet Client which are used in the Azure Private DNS Provider
+// and returns static results which are defined per test
+type mockPrivateRecordSetsClient struct {
+	pagingHandler    azcoreruntime.PagingHandler[privatedns.RecordSetsClientListResponse]
+	deletedEndpoints []*endpoint.Endpoint
+	updatedEndpoints []*endpoint.Endpoint
+	deleteErr        error
+	updateErr        error
+}
+
+const (
+	recordTTL = 300
+)
 
 func newMockPrivateZonesClient(zones []*privatedns.PrivateZone) mockPrivateZonesClient {
 	pagingHandler := azcoreruntime.PagingHandler[privatedns.PrivateZonesClientListByResourceGroupResponse]{
@@ -60,16 +71,6 @@ func newMockPrivateZonesClient(zones []*privatedns.PrivateZone) mockPrivateZones
 
 func (client *mockPrivateZonesClient) NewListByResourceGroupPager(_ string, _ *privatedns.PrivateZonesClientListByResourceGroupOptions) *azcoreruntime.Pager[privatedns.PrivateZonesClientListByResourceGroupResponse] {
 	return azcoreruntime.NewPager(client.pagingHandler)
-}
-
-// mockPrivateRecordSetsClient implements the methods of the Azure Private DNS RecordSet Client which are used in the Azure Private DNS Provider
-// and returns static results which are defined per test
-type mockPrivateRecordSetsClient struct {
-	pagingHandler    azcoreruntime.PagingHandler[privatedns.RecordSetsClientListResponse]
-	deletedEndpoints []*endpoint.Endpoint
-	updatedEndpoints []*endpoint.Endpoint
-	deleteErr        error
-	updateErr        error
 }
 
 func newMockPrivateRecordSectsClient(recordSets []*privatedns.RecordSet) mockPrivateRecordSetsClient {
@@ -495,6 +496,42 @@ func TestAzurePrivateDNSNameFilter(t *testing.T) {
 	}
 
 	validateAzureEndpoints(t, actual, expected)
+}
+
+func TestAzurePrivateDNSGetDomainFilter(t *testing.T) {
+	t.Run("lists managed zones", func(t *testing.T) {
+		zonesClient := newMockPrivateZonesClient([]*privatedns.PrivateZone{
+			createMockPrivateZone("example.com", "/privateDnsZones/example.com"),
+			createMockPrivateZone("other.org", "/privateDnsZones/other.org"),
+		})
+		p := &AzurePrivateDNSProvider{
+			domainFilter:   endpoint.NewDomainFilter([]string{"example.com"}),
+			zoneNameFilter: endpoint.NewDomainFilter(nil),
+			zonesClient:    &zonesClient,
+			zonesCache:     blueprint.NewZoneCache[[]privatedns.PrivateZone](0),
+		}
+
+		filter := p.GetDomainFilter()
+
+		assert.True(t, filter.Match("example.com"))
+		assert.True(t, filter.Match("sub.example.com"))
+		assert.False(t, filter.Match("a-example.com"), "apex ownership TXT is outside the zone")
+		assert.False(t, filter.Match("other.org"), "zone excluded by --domain-filter")
+	})
+
+	t.Run("matches everything on list error", func(t *testing.T) {
+		zonesClient := mockPrivateZonesClient{
+			pagingHandler: azcoreruntime.PagingHandler[privatedns.PrivateZonesClientListByResourceGroupResponse]{
+				More: func(privatedns.PrivateZonesClientListByResourceGroupResponse) bool { return false },
+				Fetcher: func(context.Context, *privatedns.PrivateZonesClientListByResourceGroupResponse) (privatedns.PrivateZonesClientListByResourceGroupResponse, error) {
+					return privatedns.PrivateZonesClientListByResourceGroupResponse{}, errors.New("failed to list zones")
+				},
+			},
+		}
+		p := &AzurePrivateDNSProvider{zonesClient: &zonesClient, zonesCache: blueprint.NewZoneCache[[]privatedns.PrivateZone](0)}
+
+		assert.True(t, p.GetDomainFilter().Match("anything.example.org"))
+	})
 }
 
 func TestAzurePrivateDNSApplyChangesZoneName(t *testing.T) {

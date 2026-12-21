@@ -51,6 +51,19 @@ type IngressSuite struct {
 	fooWithTargets *networkv1.Ingress
 }
 
+// ingress specific helper functions
+type fakeIngress struct {
+	dnsnames         []string
+	tlsdnsnames      [][]string
+	ips              []string
+	hostnames        []string
+	namespace        string
+	name             string
+	annotations      map[string]string
+	labels           map[string]string
+	ingressClassName string
+}
+
 func (suite *IngressSuite) SetupTest() {
 	fakeClient := fake.NewClientset()
 
@@ -1474,19 +1487,6 @@ func testIngressEndpoints(t *testing.T) {
 	}
 }
 
-// ingress specific helper functions
-type fakeIngress struct {
-	dnsnames         []string
-	tlsdnsnames      [][]string
-	ips              []string
-	hostnames        []string
-	namespace        string
-	name             string
-	annotations      map[string]string
-	labels           map[string]string
-	ingressClassName string
-}
-
 func (ing fakeIngress) Ingress() *networkv1.Ingress {
 	ingress := &networkv1.Ingress{
 		Namespace:   ing.namespace,
@@ -2022,8 +2022,7 @@ func TestIngressSource_Errors(t *testing.T) {
 	t.Run("endpointsFromTemplate ExecFQDN error propagates", func(t *testing.T) {
 		t.Parallel()
 		// {{index . 0}} parses fine but fails at runtime for *networkv1.Ingress.
-		// An ingress with no rule hosts yields empty ingEndpoints, so CombineWithEndpoints
-		// calls endpointsFromTemplate which calls ExecFQDN.
+		// An ingress with no rule hosts yields empty ingEndpoints, so Apply runs ExecFQDN.
 		ing := &networkv1.Ingress{
 			Name: "foo", Namespace: "default",
 		}

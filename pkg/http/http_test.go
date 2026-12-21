@@ -29,6 +29,11 @@ import (
 
 type dummyTransport struct{}
 
+type mockRoundTripper struct {
+	response *http.Response
+	error    error
+}
+
 func (d *dummyTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("dummy error")
 }
@@ -77,11 +82,6 @@ func TestCancelRequest(t *testing.T) {
 			tt.customRoundTripper.CancelRequest(tt.request)
 		})
 	}
-}
-
-type mockRoundTripper struct {
-	response *http.Response
-	error    error
 }
 
 func (mrt mockRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
@@ -153,5 +153,19 @@ func TestRoundTrip(t *testing.T) {
 
 			assert.Equal(t, tt.expectedResponse, resp)
 		})
+	}
+}
+
+func TestNormalizedHost(t *testing.T) {
+	for raw, want := range map[string]string{
+		"http://localhost:8889":       "localhost:8889",
+		"http://LOCALHOST.:8889/a":    "localhost:8889",
+		"http://127.0.0.1":            "127.0.0.1:80",
+		"https://127.0.0.1":           "127.0.0.1:443",
+		"http://[0:0:0:0:0:0:0:1]:81": "[::1]:81",
+	} {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		assert.Equal(t, want, NormalizedHost(u), raw)
 	}
 }

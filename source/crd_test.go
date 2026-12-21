@@ -54,6 +54,24 @@ var (
 	_ Source = &crdSource{}
 )
 
+// startSyncFakeCache is a minimal crcache.Cache stub for TestStartAndSync.
+// It embeds fakeCRDCache to satisfy the full interface; only Start and
+// WaitForCacheSync are overridden.
+type startSyncFakeCache struct {
+	fakeCRDCache
+	startErr   error
+	syncOK     bool
+	blockStart bool
+}
+
+// fakeCRDCache implements crCache.Cache for unit tests.
+// Reads are backed by a fake.Client so test fixtures are populated with
+// WithObjects; cache lifecycle methods are no-ops that return immediately.
+type fakeCRDCache struct {
+	client.Client // provides Get + List from fake.Client
+	informer      toolscache.SharedIndexInformer
+}
+
 // dnsEndpointByObj extracts the single ByObject entry for DNSEndpoint from
 // cache options. The map key is a pointer so we cannot look it up directly —
 // we iterate instead.
@@ -633,7 +651,7 @@ func TestCRDSourceIllegalTargetWarnings(t *testing.T) {
 			wantWarning: `target "_sip._udp.example.org" must be absolute for a NAPTR record — use "_sip._udp.example.org."`,
 		},
 		{
-			title: "CNAME with empty targets is rejected under --default-targets",
+			title: "CNAME with empty targets is accepted under --default-targets",
 			endpoints: []*endpoint.Endpoint{
 				{
 					DNSName:    "example.org",
@@ -642,7 +660,31 @@ func TestCRDSourceIllegalTargetWarnings(t *testing.T) {
 					RecordTTL:  180,
 				},
 			},
-			wantWarning: `no targets: a CNAME record needs one target`,
+			wantWarning: ``,
+		},
+		{
+			title: "DNAME with empty targets is rejected under --default-targets",
+			endpoints: []*endpoint.Endpoint{
+				{
+					DNSName:    "example.org",
+					Targets:    endpoint.Targets{},
+					RecordType: endpoint.RecordTypeDNAME,
+					RecordTTL:  180,
+				},
+			},
+			wantWarning: `no targets: --default-targets does not fill DNAME records`,
+		},
+		{
+			title: "TXT with empty targets is rejected under --default-targets",
+			endpoints: []*endpoint.Endpoint{
+				{
+					DNSName:    "example.org",
+					Targets:    endpoint.Targets{},
+					RecordType: endpoint.RecordTypeTXT,
+					RecordTTL:  180,
+				},
+			},
+			wantWarning: `no targets: --default-targets does not fill TXT records`,
 		},
 		{
 			title: "SRV target with trailing dot produces no warning (#6357)",
@@ -1057,31 +1099,14 @@ func TestNewCRDSource(t *testing.T) {
 	}
 }
 
-// startSyncFakeCache is a minimal crcache.Cache stub for TestStartAndSync.
-// It embeds fakeCRDCache to satisfy the full interface; only Start and
-// WaitForCacheSync are overridden.
-type startSyncFakeCache struct {
-	fakeCRDCache
-	startErr   error
-	syncOK     bool
-	blockStart bool
-}
-
 func (f *startSyncFakeCache) Start(ctx context.Context) error {
 	if f.blockStart {
 		<-ctx.Done()
 	}
 	return f.startErr
 }
-func (f *startSyncFakeCache) WaitForCacheSync(_ context.Context) bool { return f.syncOK }
 
-// fakeCRDCache implements crCache.Cache for unit tests.
-// Reads are backed by a fake.Client so test fixtures are populated with
-// WithObjects; cache lifecycle methods are no-ops that return immediately.
-type fakeCRDCache struct {
-	client.Client // provides Get + List from fake.Client
-	informer      toolscache.SharedIndexInformer
-}
+func (f *startSyncFakeCache) WaitForCacheSync(_ context.Context) bool { return f.syncOK }
 
 func (f *fakeCRDCache) GetInformer(_ context.Context, _ client.Object, _ ...crcache.InformerGetOption) (crcache.Informer, error) {
 	return f.informer, nil

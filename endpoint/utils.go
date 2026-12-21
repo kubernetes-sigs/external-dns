@@ -27,6 +27,14 @@ import (
 	"sigs.k8s.io/external-dns/internal/sets"
 )
 
+// namedObject is the subset of metav1.Object that IsEmptyEndpoints logs. It is
+// declared here so endpoint does not import k8s.io/apimachinery/pkg/apis/meta/v1,
+// which would pull the Kubernetes client stack into every webhook provider.
+type namedObject interface {
+	GetNamespace() string
+	GetName() string
+}
+
 // SuitableType returns the DNS record type for the given target:
 // A for IPv4, AAAA for IPv6, CNAME for everything else.
 func SuitableType(target string) string {
@@ -51,14 +59,6 @@ func RequiresTrailingDot(recordType string) bool {
 	default:
 		return false
 	}
-}
-
-// namedObject is the subset of metav1.Object that IsEmptyEndpoints logs. It is
-// declared here so endpoint does not import k8s.io/apimachinery/pkg/apis/meta/v1,
-// which would pull the Kubernetes client stack into every webhook provider.
-type namedObject interface {
-	GetNamespace() string
-	GetName() string
 }
 
 // IsEmptyEndpoints reports whether endpoints is empty, logging at debug level
@@ -173,11 +173,8 @@ func MergeEndpoints(endpoints []*Endpoint) []*Endpoint {
 			RecordTTL:     ep.RecordTTL,
 		}
 		// CNAME and DNAME records can only have one target per DNS spec, and they should not be merged.
-		if ep.RecordType == RecordTypeCNAME || ep.RecordType == RecordTypeDNAME {
-			if len(ep.Targets) == 0 {
-				log.Debugf("Skipping %s endpoint %q with no targets", ep.RecordType, ep.DNSName)
-				continue
-			}
+		// One without targets is kept for --default-targets to fill; Validate drops it if nothing does.
+		if (ep.RecordType == RecordTypeCNAME || ep.RecordType == RecordTypeDNAME) && len(ep.Targets) > 0 {
 			key.Target = ep.Targets[0]
 			singleKey := ep.RecordType + "/" + ep.DNSName + "/" + ep.SetIdentifier
 			// This will be caught by the provider when it tries to create the record, but log a warning here to make it more obvious.

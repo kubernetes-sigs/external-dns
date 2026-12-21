@@ -18,6 +18,7 @@ package plan
 
 import (
 	"slices"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 
@@ -51,8 +52,6 @@ type Plan struct {
 	ExcludeRecords []string
 	// OwnerID of records to manage
 	OwnerID string
-	// Old owner ID we migrate from
-	OldOwnerID string
 }
 
 // Changes holds lists of actions to be executed by dns providers
@@ -96,10 +95,6 @@ type planTable struct {
 	resolver ConflictResolver
 }
 
-func newPlanTable() planTable { // TODO: make resolver configurable
-	return planTable{map[planKey]*planTableRow{}, PerResource{}}
-}
-
 // planTableRow represents a set of current and desired domain resource records.
 type planTableRow struct {
 	// current corresponds to the records currently occupying dns name on the dns provider. More than one record may
@@ -121,6 +116,10 @@ type domainEndpoints struct {
 	current *endpoint.Endpoint
 	// candidates corresponds to the list of records which would like to have this dnsName.
 	candidates []*endpoint.Endpoint
+}
+
+func newPlanTable() planTable { // TODO: make resolver configurable
+	return planTable{map[planKey]*planTableRow{}, PerResource{}}
 }
 
 func (t *planTable) addCurrent(e *endpoint.Endpoint) {
@@ -332,10 +331,6 @@ func (p *Plan) needsUpdate(current, desired *endpoint.Endpoint) bool {
 		return true
 	}
 
-	if p.isOldOwnerIDSetAndDifferent(current) {
-		return true
-	}
-
 	// NoopRegistry has no owner and stores no labels; comparing them would update on every sync.
 	if p.OwnerID == "" {
 		return false
@@ -343,10 +338,6 @@ func (p *Plan) needsUpdate(current, desired *endpoint.Endpoint) bool {
 
 	// detect label changes to preserve correct delete attribution (#6766).
 	return current.Labels[endpoint.ResourceLabelKey] != desired.Labels[endpoint.ResourceLabelKey]
-}
-
-func (p *Plan) isOldOwnerIDSetAndDifferent(current *endpoint.Endpoint) bool {
-	return p.OldOwnerID != "" && current.Labels[endpoint.OwnerLabelKey] != p.OldOwnerID
 }
 
 func inheritOwner(from, to *endpoint.Endpoint) {
@@ -360,7 +351,20 @@ func inheritOwner(from, to *endpoint.Endpoint) {
 }
 
 func targetChanged(desired, current *endpoint.Endpoint) bool {
+	// Providers store CNAME/DNAME targets with or without the trailing dot, and
+	// the CRD source passes it through as written, so both forms must match.
+	if endpoint.RequiresTrailingDot(desired.RecordType) {
+		return !trimTrailingDots(desired.Targets).Same(trimTrailingDots(current.Targets))
+	}
 	return !desired.Targets.Same(current.Targets)
+}
+
+func trimTrailingDots(targets endpoint.Targets) endpoint.Targets {
+	trimmed := make(endpoint.Targets, len(targets))
+	for i, t := range targets {
+		trimmed[i] = strings.TrimSuffix(t, ".")
+	}
+	return trimmed
 }
 
 func shouldUpdateTTL(desired, current *endpoint.Endpoint) bool {

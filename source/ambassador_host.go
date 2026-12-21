@@ -43,18 +43,7 @@ import (
 	"sigs.k8s.io/external-dns/pkg/events"
 	"sigs.k8s.io/external-dns/source/annotations"
 	"sigs.k8s.io/external-dns/source/informers"
-)
-
-const (
-	// ambHostAnnotation is the annotation in the Host that maps to a Service
-	ambHostAnnotation = "external-dns.ambassador-service"
-	// groupName is the group name for the Ambassador API
-	groupName = "getambassador.io"
-)
-
-var (
-	schemeGroupVersion = schema.GroupVersion{Group: groupName, Version: "v3alpha1"}
-	ambHostGVR         = schemeGroupVersion.WithResource("hosts")
+	"sigs.k8s.io/external-dns/source/template"
 )
 
 // ambassadorHostSource is an implementation of Source for Ambassador Host objects.
@@ -67,7 +56,7 @@ var (
 // +externaldns:source:resources=Host.getambassador.io
 // +externaldns:source:filters=annotation,label
 // +externaldns:source:namespace=all,single,multiple
-// +externaldns:source:fqdn-template=false
+// +externaldns:source:fqdn-template=true
 // +externaldns:source:events=true
 // +externaldns:source:provider-specific=true
 type ambassadorHostSource struct {
@@ -77,7 +66,26 @@ type ambassadorHostSource struct {
 	ambassadorHostInformers *informers.Informers[kubeinformers.GenericInformer]
 	unstructuredConverter   *unstructuredConverter
 	labelSelector           labels.Selector
+	templateEngine          template.Engine
 }
+
+// unstructuredConverter handles conversions between unstructured.Unstructured and Ambassador types
+type unstructuredConverter struct {
+	// scheme holds an initializer for converting Unstructured to a type
+	scheme *runtime.Scheme
+}
+
+const (
+	// ambHostAnnotation is the annotation in the Host that maps to a Service
+	ambHostAnnotation = "external-dns.ambassador-service"
+	// groupName is the group name for the Ambassador API
+	groupName = "getambassador.io"
+)
+
+var (
+	schemeGroupVersion = schema.GroupVersion{Group: groupName, Version: "v3alpha1"}
+	ambHostGVR         = schemeGroupVersion.WithResource("hosts")
+)
 
 // NewAmbassadorHostSource creates a new ambassadorHostSource with the given config.
 func NewAmbassadorHostSource(
@@ -122,6 +130,7 @@ func NewAmbassadorHostSource(
 		ambassadorHostInformers: ambassadorHostInformers,
 		unstructuredConverter:   uc,
 		labelSelector:           cfg.LabelFilter,
+		templateEngine:          cfg.TemplateEngine,
 	}, nil
 }
 
@@ -178,7 +187,16 @@ func (sc *ambassadorHostSource) Endpoints(ctx context.Context) ([]*endpoint.Endp
 			}
 		}
 
-		hostEndpoints := sc.endpointsFromHost(host, targets)
+		hostEndpoints, err := sc.templateEngine.Apply(sc.endpointsFromHost(host, targets), host,
+			template.WithResourceTargets(targets),
+			template.WithAnnotationTargets(annotations.TargetsFromTargetAnnotation(host.Annotations)),
+			template.WithEndpointBuilder(func(hostnames, targets []string) ([]*endpoint.Endpoint, error) {
+				return sc.endpointsForHostnames(host, hostnames, targets), nil
+			}),
+		)
+		if err != nil {
+			return nil, err
+		}
 		if endpoint.IsEmptyEndpoints(hostEndpoints, types.AmbassadorHost, host) {
 			continue
 		}
@@ -192,38 +210,27 @@ func (sc *ambassadorHostSource) Endpoints(ctx context.Context) ([]*endpoint.Endp
 	return endpoint.MergeEndpoints(endpoints), nil
 }
 
+func (sc *ambassadorHostSource) AddEventHandler(_ context.Context, _ func()) {
+}
+
 // endpointsFromHost extracts the endpoints from a Host object
 func (sc *ambassadorHostSource) endpointsFromHost(host *ambassador.Host, targets endpoint.Targets) []*endpoint.Endpoint {
-	var endpoints []*endpoint.Endpoint
+	if host.Spec == nil || host.Spec.Hostname == "" {
+		return nil
+	}
+	return sc.endpointsForHostnames(host, []string{host.Spec.Hostname}, targets)
+}
 
+func (sc *ambassadorHostSource) endpointsForHostnames(host *ambassador.Host, hostnames []string, targets endpoint.Targets) []*endpoint.Endpoint {
 	resource := fmt.Sprintf("host/%s/%s", host.Namespace, host.Name)
 	providerSpecific, setIdentifier := annotations.ProviderSpecificAnnotations(host.Annotations)
 	ttl := annotations.TTLFromAnnotations(host.Annotations, resource)
 
-	if host.Spec != nil {
-		hostname := host.Spec.Hostname
-		if hostname != "" {
-			endpoints = append(endpoints, endpoint.EndpointsForHostname(hostname, targets, ttl, providerSpecific, setIdentifier, resource)...)
-		}
+	var endpoints []*endpoint.Endpoint
+	for _, hostname := range hostnames {
+		endpoints = append(endpoints, endpoint.EndpointsForHostname(hostname, targets, ttl, providerSpecific, setIdentifier, resource)...)
 	}
-
 	return endpoints
-}
-
-func (sc *ambassadorHostSource) targetsFromAmbassadorLoadBalancer(ctx context.Context, service string) (endpoint.Targets, error) {
-	lbNamespace, lbName, err := parseAmbLoadBalancerService(service)
-	if err != nil {
-		return nil, err
-	}
-
-	svc, err := sc.kubeClient.CoreV1().Services(lbNamespace).Get(ctx, lbName, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-
-	targets := extractLoadBalancerTargets(svc, nil)
-
-	return targets, nil
 }
 
 // parseAmbLoadBalancerService returns a name/namespace tuple from the annotation in
@@ -272,13 +279,20 @@ func parseAmbLoadBalancerService(service string) (string, string, error) {
 	return "", "", fmt.Errorf("invalid external-dns service: %s", service)
 }
 
-func (sc *ambassadorHostSource) AddEventHandler(_ context.Context, _ func()) {
-}
+func (sc *ambassadorHostSource) targetsFromAmbassadorLoadBalancer(ctx context.Context, service string) (endpoint.Targets, error) {
+	lbNamespace, lbName, err := parseAmbLoadBalancerService(service)
+	if err != nil {
+		return nil, err
+	}
 
-// unstructuredConverter handles conversions between unstructured.Unstructured and Ambassador types
-type unstructuredConverter struct {
-	// scheme holds an initializer for converting Unstructured to a type
-	scheme *runtime.Scheme
+	svc, err := sc.kubeClient.CoreV1().Services(lbNamespace).Get(ctx, lbName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	targets := extractLoadBalancerTargets(svc, nil)
+
+	return targets, nil
 }
 
 // newAmbassadorUnstructuredConverter returns a new unstructuredConverter initialized

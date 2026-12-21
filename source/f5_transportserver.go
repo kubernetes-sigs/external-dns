@@ -43,12 +43,6 @@ import (
 	"sigs.k8s.io/external-dns/source/types"
 )
 
-var f5TransportServerGVR = schema.GroupVersionResource{
-	Group:    "cis.f5.com",
-	Version:  "v1",
-	Resource: "transportservers",
-}
-
 // transportServerSource is an implementation of Source for F5 TransportServer objects.
 //
 // +externaldns:source:name=f5-transportserver
@@ -65,6 +59,12 @@ type f5TransportServerSource struct {
 	kubeClient               kubernetes.Interface
 	templateEngine           template.Engine
 	unstructuredConverter    *unstructuredConverter
+}
+
+var f5TransportServerGVR = schema.GroupVersionResource{
+	Group:    "cis.f5.com",
+	Version:  "v1",
+	Resource: "transportservers",
 }
 
 func NewF5TransportServerSource(
@@ -152,24 +152,28 @@ func (ts *f5TransportServerSource) endpointsFromTransportServers(transportServer
 	for _, transportServer := range transportServers {
 		var tsEndpoints []*endpoint.Endpoint
 
+		annotationTargets := annotations.TargetsFromTargetAnnotation(transportServer.Annotations)
+		targets := annotationTargets
+		if len(targets) == 0 && transportServer.Spec.VirtualServerAddress != "" {
+			targets = endpoint.Targets{transportServer.Spec.VirtualServerAddress}
+		}
+		if len(targets) == 0 && transportServer.Status.VSAddress != "" {
+			targets = endpoint.Targets{transportServer.Status.VSAddress}
+		}
+
 		if hasValidTransportServerIP(transportServer) {
 			resource := fmt.Sprintf("f5-transportserver/%s/%s", transportServer.Namespace, transportServer.Name)
 
 			ttl := annotations.TTLFromAnnotations(transportServer.Annotations, resource)
 
-			targets := annotations.TargetsFromTargetAnnotation(transportServer.Annotations)
-			if len(targets) == 0 && transportServer.Spec.VirtualServerAddress != "" {
-				targets = append(targets, transportServer.Spec.VirtualServerAddress)
-			}
-			if len(targets) == 0 && transportServer.Status.VSAddress != "" {
-				targets = append(targets, transportServer.Status.VSAddress)
-			}
-
 			tsEndpoints = append(tsEndpoints, endpoint.EndpointsForHostname(transportServer.Spec.Host, targets, ttl, nil, "", resource)...)
 		}
 
 		var err error
-		tsEndpoints, err = ts.templateEngine.ApplyTemplates(tsEndpoints, transportServer)
+		tsEndpoints, err = ts.templateEngine.Apply(tsEndpoints, transportServer,
+			template.WithResourceTargets(targets),
+			template.WithAnnotationTargets(annotationTargets),
+		)
 		if err != nil {
 			return nil, err
 		}

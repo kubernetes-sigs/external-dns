@@ -26,11 +26,11 @@ v1 API.
 
 ListenerSets were promoted to the Standard channel in Gateway API v1.5.0.
 They use the v1 API and allow attaching additional listeners to an existing Gateway.
-Routes that reference a ListenerSet as a parentRef are automatically supported —
-ExternalDNS follows the ListenerSet to its parent Gateway to resolve target addresses.
+Routes that reference a ListenerSet as a parentRef are supported when `--gateway-listener-sets`
+is enabled: ExternalDNS follows the ListenerSet to its parent Gateway to resolve target addresses.
+Without the flag, ExternalDNS ignores ListenerSet parentRefs.
 The `external-dns.kubernetes.io/target` annotation is also supported on ListenerSet
 resources. When present, it takes precedence over the parent Gateway's target annotation.
-ListenerSet support requires the `--gateway-listener-sets` flag to be enabled.
 
 TLSRoutes were promoted to the Standard channel in Gateway API v1.5.0,
 TCPRoutes and UDPRoutes in Gateway API v1.6.0. **ExternalDNS now uses the `v1` API for
@@ -181,6 +181,13 @@ spec:
 ```
 
 In this example, External DNS will create DNS records only for `company.private.example.com` based on the annotation, ignoring the `hostnames` field in the `HTTPRoute` spec. This prevents conflicts with existing CNAME records while enabling public resolution for specific endpoints.
+
+With `annotation-only`, the annotation hostnames name DNS records, not routed hosts: they do not need to match the listener `hostname` and are published as written, wildcards included.
+The Route must still be accepted by the parent and attached to a matching listener.
+
+With several parents, each annotation hostname gets the targets of every parent that accepts the Route. To publish
+different hostnames to different Gateways, use a separate Route per Gateway.
+See [Domain names](gateway.md#domain-names) for details.
 
 For a complete list of supported annotations, see the
 [annotations documentation](../annotations/annotations.md#gateway-api-annotation-placement).

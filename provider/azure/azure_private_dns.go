@@ -65,6 +65,8 @@ type AzurePrivateDNSProvider struct {
 	maxRetriesCount              int
 }
 
+type azurePrivateDNSChangeMap map[string][]*endpoint.Endpoint
+
 // newPrivateDNSProvider creates a new Azure Private DNS provider.
 //
 // Returns the provider or an error if a provider could not be created.
@@ -204,6 +206,21 @@ func (p *AzurePrivateDNSProvider) ApplyChanges(ctx context.Context, changes *pla
 	return nil
 }
 
+// GetDomainFilter returns a domain filter matching the zones the provider manages.
+// The TXT registry uses it to skip ownership records outside every zone.
+func (p *AzurePrivateDNSProvider) GetDomainFilter() endpoint.DomainFilterInterface {
+	zones, err := p.zones(context.Background())
+	if err != nil {
+		log.Errorf("failed to list Azure Private DNS zones for domain filter: %v", err)
+		return &endpoint.DomainFilter{}
+	}
+	zoneNames := make([]string, 0, len(zones))
+	for _, z := range zones {
+		zoneNames = append(zoneNames, *z.Name)
+	}
+	return endpoint.NewDomainFilter(zoneNames)
+}
+
 func (p *AzurePrivateDNSProvider) zones(ctx context.Context) ([]privatedns.PrivateZone, error) {
 	if !p.zonesCache.Expired() {
 		cachedZones := p.zonesCache.Get()
@@ -232,8 +249,6 @@ func (p *AzurePrivateDNSProvider) zones(ctx context.Context) ([]privatedns.Priva
 	p.zonesCache.Reset(zones)
 	return zones, nil
 }
-
-type azurePrivateDNSChangeMap map[string][]*endpoint.Endpoint
 
 func (p *AzurePrivateDNSProvider) mapChanges(zones []privatedns.PrivateZone, changes *plan.Changes) (azurePrivateDNSChangeMap, azurePrivateDNSChangeMap) {
 	ignored := sets.New[string]()
