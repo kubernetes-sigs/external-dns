@@ -805,6 +805,30 @@ func TestCRDSourceNormalizesAliasValue(t *testing.T) {
 	}
 }
 
+// "True" used to be read as not-an-alias, so a hostname target on an A record was rejected.
+func TestCRDSourceAcceptsMixedCaseAliasOnARecord(t *testing.T) {
+	obj := &apiv1alpha1.DNSEndpoint{
+		Name:       "test",
+		Namespace:  "default",
+		Generation: 1,
+		Spec: apiv1alpha1.DNSEndpointSpec{Endpoints: []*endpoint.Endpoint{{
+			DNSName:          "example.org",
+			Targets:          endpoint.Targets{"lb.example.com"},
+			RecordType:       endpoint.RecordTypeA,
+			RecordTTL:        180,
+			ProviderSpecific: endpoint.ProviderSpecific{{Name: endpoint.ProviderSpecificAlias, Value: "True"}},
+		}}},
+	}
+
+	fakeCache := newFakeCRDCache(t, nil, obj)
+	cs, err := newCrdSource(t.Context(), fakeCache, fakeCache.Client, nil, nil, nil)
+	require.NoError(t, err)
+
+	got, err := cs.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+}
+
 func TestCRDSource_Endpoints_ObservedGenerationUpdateFailure(t *testing.T) {
 	hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
 
