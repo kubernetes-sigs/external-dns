@@ -4190,3 +4190,13 @@ func TestAWSCanonicalHostedZoneNotExistEuropeanSovereignCloud(t *testing.T) {
 	assert.Empty(t, zone, "no canonical zone should be returned for an unknown region")
 	assert.Containsf(t, buf.String(), "Could not find canonical hosted zone for domain", host)
 }
+
+func TestAWSSuitableZonesMixedCaseZoneName(t *testing.T) {
+	zones := map[string]*profiledZone{
+		"example-org": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-org"), Name: aws.String("Example.ORG.")}},
+	}
+
+	for _, hostname := range []string{"foo.example.org.", "Foo.Example.ORG.", "example.org."} {
+		assert.Equal(t, []*profiledZone{zones["example-org"]}, suitableZones(hostname, zones), hostname)
+	}
+}
