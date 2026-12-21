@@ -312,6 +312,7 @@ spec:
             name: app
             port:
               number: 80
+        path: /
         pathType: Prefix
 ```
 
@@ -335,6 +336,7 @@ spec:
             name: app
             port:
               number: 80
+        path: /
         pathType: Prefix
 ```
 
@@ -363,6 +365,7 @@ spec:
             name: app
             port:
               number: 80
+        path: /
         pathType: Prefix
   tls:
   - hosts:
@@ -390,6 +393,7 @@ spec:
             name: app
             port:
               number: 80
+        path: /
         pathType: Prefix
   tls:
   - hosts:

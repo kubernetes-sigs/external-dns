@@ -130,6 +130,9 @@ metadata:
 spec:
   serviceName: ksvc
   replicas: 3
+  selector:
+    matchLabels:
+      component: kafka
   template:
     metadata:
       labels:
@@ -156,16 +159,15 @@ spec:
   volumeClaimTemplates:
   - metadata:
       name: datadir
-      annotations:
-          volume.beta.kubernetes.io/storage-class: st1
     spec:
+      storageClassName: st1
       accessModes: [ "ReadWriteOnce" ]
       resources:
         requests:
           storage:  500Gi
 ```
 
-Very important here, is to set the `hostPort`(only works if the PodSecurityPolicy allows it)! and in case your app requires an actual hostname inside the container, unlike Kafka, which can advertise on another address, you have to set the hostname yourself.
+Very important here, is to set the `hostPort`(rejected by the `baseline` and `restricted` Pod Security Standards)! and in case your app requires an actual hostname inside the container, unlike Kafka, which can advertise on another address, you have to set the hostname yourself.
 
 ### Headless Service
 
