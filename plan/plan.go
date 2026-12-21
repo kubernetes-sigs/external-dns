@@ -319,25 +319,12 @@ func (p *Plan) appendEndpointUpdates(t planTable, changes *Changes, current *end
 }
 
 func (p *Plan) needsUpdate(current, desired *endpoint.Endpoint) bool {
-	if shouldUpdateTTL(desired, current) {
-		return true
-	}
-
-	if targetChanged(desired, current) {
-		return true
-	}
-
-	if p.providerSpecificChanged(desired, current) {
-		return true
-	}
-
-	// NoopRegistry has no owner and stores no labels; comparing them would update on every sync.
-	if p.OwnerID == "" {
-		return false
-	}
-
-	// detect label changes to preserve correct delete attribution (#6766).
-	return current.Labels[endpoint.ResourceLabelKey] != desired.Labels[endpoint.ResourceLabelKey]
+	// NoopRegistry (OwnerID == "") stores no labels; comparing them would update on every sync.
+	// When an owner is set, detect label changes to preserve correct delete attribution (#6766).
+	return shouldUpdateTTL(desired, current) ||
+		targetChanged(desired, current) ||
+		p.providerSpecificChanged(desired, current) ||
+		(p.OwnerID != "" && current.Labels[endpoint.ResourceLabelKey] != desired.Labels[endpoint.ResourceLabelKey])
 }
 
 func inheritOwner(from, to *endpoint.Endpoint) {
