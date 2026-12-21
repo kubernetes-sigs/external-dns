@@ -25,6 +25,8 @@ take a longer time to restore the deleted or modified record on the provider sid
 
 This option is enabled using the `--provider-cache-time=15m` command line argument, and turned off when `--provider-cache-time=0m`
 
+The zones the provider manages, as reported by its domain filter, are cached for the same time, so a newly added zone is picked up after at most `--provider-cache-time`.
+
 ## Monitoring
 
 You can evaluate the behaviour of the cache thanks to the built-in metrics
