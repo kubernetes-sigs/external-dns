@@ -116,8 +116,7 @@ markdown_extensions:
       custom_checkbox: true
 
 hooks:
-  # Hides the ToC and navigation on the docs landing page without a YAML front
-  # matter block in README.md, which GitHub would render as a metadata box.
+  # Replaces README front matter, which GitHub renders as a metadata box.
   - docs/hooks/hide_homepage_nav.py
 
 plugins:
