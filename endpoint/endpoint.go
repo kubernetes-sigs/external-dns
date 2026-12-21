@@ -477,18 +477,13 @@ func NormalizeAliasType(v string) AliasType {
 }
 
 func (e *Endpoint) GetAliasProperty() AliasType {
-	switch a, ok := e.GetProviderSpecificProperty("alias"); {
-	case a == "true" && ok:
-		return AliasTrue
-	case a == "false" && ok:
-		return AliasFalse
-	case a == "A" && ok:
-		return AliasA
-	case a == "AAAA" && ok:
-		return AliasAAAA
-	default:
+	// Go through NormalizeAliasType so CRD-supplied values like "True" or "a" resolve
+	// the same way annotation-supplied ones do.
+	a, ok := e.GetProviderSpecificProperty("alias")
+	if !ok {
 		return AliasNone
 	}
+	return NormalizeAliasType(a)
 }
 
 // WithAliasProperty sets the alias provider-specific property on the endpoint.

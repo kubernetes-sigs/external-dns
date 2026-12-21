@@ -2036,6 +2036,42 @@ func TestGetAliasProperty(t *testing.T) {
 			},
 			expected: AliasNone,
 		},
+		{
+			name: "alias=True is read case-insensitively",
+			endpoint: Endpoint{
+				ProviderSpecific: []ProviderSpecificProperty{
+					{Name: "alias", Value: "True"},
+				},
+			},
+			expected: AliasTrue,
+		},
+		{
+			name: "alias=FALSE is read case-insensitively",
+			endpoint: Endpoint{
+				ProviderSpecific: []ProviderSpecificProperty{
+					{Name: "alias", Value: "FALSE"},
+				},
+			},
+			expected: AliasFalse,
+		},
+		{
+			name: "alias=a is read case-insensitively",
+			endpoint: Endpoint{
+				ProviderSpecific: []ProviderSpecificProperty{
+					{Name: "alias", Value: "a"},
+				},
+			},
+			expected: AliasA,
+		},
+		{
+			name: "alias=aaaa is read case-insensitively",
+			endpoint: Endpoint{
+				ProviderSpecific: []ProviderSpecificProperty{
+					{Name: "alias", Value: "aaaa"},
+				},
+			},
+			expected: AliasAAAA,
+		},
 	}
 
 	for _, tt := range tests {
