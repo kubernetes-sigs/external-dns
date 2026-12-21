@@ -66,7 +66,7 @@ type TXTRegistry struct {
 	// ApplyChanges() can skip re-creating them. See the struct below for details.
 	existingTXTs *existingTXTs
 
-	// domainFilter is read once per sync in Records(): AWS lists its hosted zones on each GetDomainFilter() call.
+	// domainFilter is read in Records() only when the records cache is refreshed: some providers list their zones on each GetDomainFilter() call.
 	domainFilter endpoint.DomainFilterInterface
 
 	warned onceWarner
@@ -206,8 +206,6 @@ func (im *TXTRegistry) OwnerID() string {
 // If TXT records was created previously to indicate ownership its corresponding value
 // will be added to the endpoints Labels map
 func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
-	im.domainFilter = im.provider.GetDomainFilter()
-
 	// If we have the zones cached AND we have refreshed the cache since the
 	// last given interval, then just use the cached results. existingTXTs is left
 	// untouched so that it keeps describing the records behind that cache.
@@ -215,6 +213,8 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 		log.Debug("Using cached records.")
 		return im.recordsCache, nil
 	}
+
+	im.domainFilter = im.provider.GetDomainFilter()
 
 	// existingTXTs is only ever added to, so it has to be dropped before the read below repopulates it.
 	// A key surviving from an earlier cycle would claim its TXT still
