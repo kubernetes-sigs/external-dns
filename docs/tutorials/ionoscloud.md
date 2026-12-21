@@ -53,7 +53,6 @@ logLevel: debug # ExternalDNS Log level, reduce in production
 namespaced: false # if true, ExternalDNS will run in a namespaced scope (Role and Rolebinding will be namespaced too).
 triggerLoopOnEvent: true # if true, ExternalDNS will trigger a loop on every event (create/update/delete) on the resources it watches.
 
-logLevel: debug
 sources:
   - ingress
   - service
