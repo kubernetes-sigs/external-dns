@@ -67,7 +67,58 @@ This tutorial describes how to setup ExternalDNS for usage within a Kubernetes c
 }
 ```
 
-When running on Alibaba Cloud, you need to make sure that your nodes (on which External DNS runs) have the RAM instance profile with the above RAM role assigned.
+When running on Alibaba Cloud, you can grant the above permissions to ExternalDNS using
+**RRSA (RAM Roles for Service Accounts)** (recommended on ACK), a configuration file,
+environment variables, or an ECS worker node RAM instance role.
+
+## Authentication
+
+When `accessKeyId` is set in `--alibaba-cloud-config-file`, ExternalDNS authenticates with the
+static AccessKey pair from that file. Otherwise (when `--alibaba-cloud-config-file=""` is set, or
+when the configuration file only specifies `regionId` / `vpcId`), ExternalDNS delegates
+authentication to the Alibaba Cloud Go SDK default credential chain:
+
+1. **Environment variables** — `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET`
+   (optionally `ALIBABA_CLOUD_SECURITY_TOKEN`).
+2. **RRSA / OIDC (`AssumeRoleWithOIDC`)** — `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`,
+   and `ALIBABA_CLOUD_OIDC_TOKEN_FILE` (automatically injected by `ack-pod-identity-webhook` or configured
+   manually with a projected service account token volume).
+3. **CLI / credentials profile** — `~/.aliyun/config.json` or `~/.alibabacloud/credentials`.
+4. **ECS instance RAM role** — fetched and refreshed automatically by the SDK from the ECS Instance
+   Metadata Service (`100.100.100.200`).
+5. **Credentials URI** — `ALIBABA_CLOUD_CREDENTIALS_URI`.
+
+When `--alibaba-cloud-config-file=""` is used, ExternalDNS resolves `regionId` from
+`ALIBABA_CLOUD_REGION_ID`, `ALIBABA_CLOUD_STS_REGION`, or the ECS Instance Metadata Service, and
+resolves `vpcId` (for `--alibaba-cloud-zone-type=private`) from `ALIBABA_CLOUD_VPC_ID` or the ECS
+Instance Metadata Service.
+
+### Configuring RRSA on ACK (Recommended)
+
+[RRSA (RAM Roles for Service Accounts)](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services)
+binds a dedicated RAM role to the `external-dns` Kubernetes `ServiceAccount` via OIDC so the pod
+does not rely on the worker node's ECS instance RAM role.
+
+1. Enable **RRSA OIDC** on your ACK cluster and install the **`ack-pod-identity-webhook`** add-on
+   (or mount a projected service account token manually, as shown below).
+2. Create a RAM role trusted by your cluster's OIDC provider (`ack-rrsa-<cluster_id>`) scoped to the
+   `external-dns` service account (`system:serviceaccount:<namespace>:external-dns`), and attach the
+   RAM policy from [RAM Permissions](#ram-permissions):
+
+```console
+ack-ram-tool rrsa associate-role \
+  --cluster-id <cluster-id> \
+  --namespace default \
+  --service-account external-dns \
+  --role-name external-dns-role \
+  --create-role-if-not-exist
+```
+
+3. Label the target namespace for webhook injection (`pod-identity.alibabacloud.com/injection: "on"`)
+   and annotate the `ServiceAccount` with `pod-identity.alibabacloud.com/role-name: external-dns-role`.
+   `ack-pod-identity-webhook` will automatically mount the projected OIDC token and inject
+   `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE`,
+   and `ALIBABA_CLOUD_STS_REGION`.
 
 ## Set up a Alibaba Cloud DNS service or Private Zone service
 
@@ -210,6 +261,82 @@ spec:
           path: /usr/share/zoneinfo
           type: Directory
 ```
+
+### Manifest (for clusters with RRSA enabled)
+
+When using `ack-pod-identity-webhook` (with `pod-identity.alibabacloud.com/injection: "on"` on the namespace), annotate the `ServiceAccount` with the RAM role name:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-dns
+  annotations:
+    pod-identity.alibabacloud.com/role-name: external-dns-role
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: external-dns
+rules:
+- apiGroups: [""]
+  resources: ["services","pods"]
+  verbs: ["get","watch","list"]
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
+  verbs: ["get","watch","list"]
+- apiGroups: ["extensions","networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get","watch","list"]
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: external-dns-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: external-dns
+subjects:
+- kind: ServiceAccount
+  name: external-dns
+  namespace: default
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: external-dns
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: external-dns
+  template:
+    metadata:
+      labels:
+        app: external-dns
+    spec:
+      serviceAccountName: external-dns
+      containers:
+      - name: external-dns
+        image: registry.k8s.io/external-dns/external-dns:v0.24.0
+        args:
+        - --source=service
+        - --source=ingress
+        - --domain-filter=external-dns-test.com
+        - --provider=alibabacloud
+        - --policy=upsert-only
+        - --alibaba-cloud-zone-type=public
+        - --alibaba-cloud-config-file=
+        - --registry=txt
+        - --txt-owner-id=my-identifier
+```
+
+If you are not using `ack-pod-identity-webhook`, mount the projected service account token (`audience: sts.aliyuncs.com`) and set `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, and `ALIBABA_CLOUD_OIDC_TOKEN_FILE` on the `external-dns` container directly.
 
 ## Arguments
 
