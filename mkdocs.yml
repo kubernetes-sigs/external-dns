@@ -115,6 +115,10 @@ markdown_extensions:
   - pymdownx.tasklist:
       custom_checkbox: true
 
+hooks:
+  # Replaces README front matter, which GitHub renders as a metadata box.
+  - docs/hooks/hide_homepage_nav.py
+
 plugins:
   - same-dir
   - search
