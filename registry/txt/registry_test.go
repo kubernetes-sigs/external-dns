@@ -1843,6 +1843,23 @@ func TestDomainFilterReadOncePerSync(t *testing.T) {
 	}
 }
 
+func TestDomainFilterNotReadWhileRecordsCached(t *testing.T) {
+	p := inmemory.NewInMemoryProvider()
+	require.NoError(t, p.CreateZone(testZone))
+	cp := &countingFilterProvider{zoneFilterProvider: zoneFilterProvider{p}}
+	r, err := newRegistry(cp, "", "", "owner", time.Hour, "", nil, nil, false, nil, "")
+	require.NoError(t, err)
+
+	for range 3 {
+		_, err := r.Records(t.Context())
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 1, cp.calls)
+	assert.True(t, r.GetDomainFilter().Match("a."+testZone))
+	assert.Equal(t, 1, cp.calls)
+}
+
 func TestTXTRegistryRecordsWithEmptyTargets(t *testing.T) {
 	ctx := t.Context()
 	p := inmemory.NewInMemoryProvider()
