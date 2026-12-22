@@ -114,6 +114,9 @@ type Config struct {
 	// of them is watched once.
 	targetFrom     *targetfrom.Resolver
 	targetFromOnce sync.Once
+
+	gatewayInformerCache     any
+	gatewayInformerCacheOnce sync.Once
 }
 
 // OverrideConfigOption configures a Config.
@@ -244,6 +247,15 @@ func (cfg *Config) EnsureTargetFrom(init func() *targetfrom.Resolver) *targetfro
 		}
 	})
 	return cfg.targetFrom
+}
+
+// EnsureGatewayInformerCache returns the shared Gateway informer cache,
+// building it on the first call. It panics if the stored value is not a T.
+func (cfg *Config) EnsureGatewayInformerCache[T any](init func() T) T {
+	cfg.gatewayInformerCacheOnce.Do(func() {
+		cfg.gatewayInformerCache = init()
+	})
+	return cfg.gatewayInformerCache.(T)
 }
 
 // Namespace returns the namespace watched by sources supporting a single one,
