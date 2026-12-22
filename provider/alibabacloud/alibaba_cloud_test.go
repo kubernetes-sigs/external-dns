@@ -718,9 +718,6 @@ func TestAlibabaCloudProvider_TXTEndpoint(t *testing.T) {
 }
 
 func TestNewAlibabaCloudProvider(t *testing.T) {
-	tokenFile := filepath.Join(t.TempDir(), "rrsa-token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte("test-oidc-token"), 0o600))
-
 	metaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/latest/meta-data/region-id":
@@ -746,25 +743,18 @@ func TestNewAlibabaCloudProvider(t *testing.T) {
 		require.NotNil(t, p)
 	})
 
-	t.Run("RRSA with partial config file (regionId and vpcId only)", func(t *testing.T) {
-		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
-		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
-		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
-
+	t.Run("partial config file with vpcId only uses default credential chain", func(t *testing.T) {
 		cfgPath := filepath.Join(t.TempDir(), "alibaba-cloud.json")
-		require.NoError(t, os.WriteFile(cfgPath, []byte(`{"regionId":"","vpcId":"vpc-rrsa"}`), 0o600))
+		require.NoError(t, os.WriteFile(cfgPath, []byte(`{"vpcId":"vpc-only"}`), 0o600))
 
 		p, err := newProvider(cfgPath, endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "private", true)
 		require.NoError(t, err)
-		assert.Equal(t, "vpc-rrsa", p.vpcID)
+		assert.Equal(t, "vpc-only", p.vpcID)
 		assert.True(t, p.privateZone)
 	})
 
-	t.Run("RRSA with empty config file and metadata service", func(t *testing.T) {
+	t.Run("empty config file resolves region and VPC from metadata service", func(t *testing.T) {
 		t.Setenv("METADATA_ENDPOINT", metaSrv.URL)
-		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
-		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
-		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
 
 		p, err := newProvider("", endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "private", true)
 		require.NoError(t, err)
@@ -772,10 +762,7 @@ func TestNewAlibabaCloudProvider(t *testing.T) {
 		assert.True(t, p.privateZone)
 	})
 
-	t.Run("RRSA with webhook ALIBABA_CLOUD_STS_REGION and no metadata call", func(t *testing.T) {
-		t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123:role/external-dns")
-		t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123:oidc-provider/ack-rrsa-c1")
-		t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+	t.Run("empty config file resolves region from ALIBABA_CLOUD_STS_REGION without metadata call", func(t *testing.T) {
 		t.Setenv("ALIBABA_CLOUD_STS_REGION", "cn-shanghai")
 
 		p, err := newProvider("", endpoint.NewDomainFilter([]string{"example.com"}), provider.NewZoneIDFilter(nil), "public", true)

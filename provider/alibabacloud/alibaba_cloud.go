@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/alidns"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/pvtz"
@@ -114,43 +116,23 @@ func newProvider(configFile string, domainFilter *endpoint.DomainFilter, zoneIDF
 		}
 	} else {
 		var err error
-		cfg, err = getCloudConfigFromMetadata(zoneType == privateZoneType)
+		cfg, err = defaultCloudConfig(zoneType == privateZoneType)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	var dnsClient AlibabaCloudDNSAPI
-	var pvtzClient AlibabaCloudPrivateZoneAPI
-	var err error
+	var cred auth.Credential
 	if cfg.AccessKeyID != "" {
-		dnsClient, err = alidns.NewClientWithAccessKey(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
-		}
-		pvtzClient, err = pvtz.NewClientWithAccessKey(
-			defaultPvtzRegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-		)
-	} else {
-		// Passing a nil credential uses alibaba-cloud-sdk-go's built-in
-		// DefaultCredentialsProvider chain (env, OIDC/RRSA, profiles, ECS RAM role, URI).
-		sdkCfg := sdk.NewConfig()
-		dnsClient, err = alidns.NewClientWithOptions(cfg.RegionID, sdkCfg, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
-		}
-		pvtzRegionID := cfg.RegionID
-		if pvtzRegionID == "" {
-			pvtzRegionID = defaultPvtzRegionID
-		}
-		pvtzClient, err = pvtz.NewClientWithOptions(pvtzRegionID, sdkCfg, nil)
+		cred = credentials.NewAccessKeyCredential(cfg.AccessKeyID, cfg.AccessKeySecret)
 	}
+	// nil uses the SDK default credential chain (env, RRSA/OIDC, profiles, ECS RAM role, URI).
+	sdkCfg := sdk.NewConfig()
+	dnsClient, err := alidns.NewClientWithOptions(cfg.RegionID, sdkCfg, cred)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
+	}
+	pvtzClient, err := pvtz.NewClientWithOptions(defaultPvtzRegionID, sdkCfg, cred)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Alibaba Cloud PrivateZone client: %w", err)
 	}
@@ -166,20 +148,19 @@ func newProvider(configFile string, domainFilter *endpoint.DomainFilter, zoneIDF
 	}, nil
 }
 
-func getCloudConfigFromMetadata(needVPC bool) (alibabaCloudConfig, error) {
+func defaultCloudConfig(needVPC bool) (alibabaCloudConfig, error) {
 	cfg := alibabaCloudConfig{
 		RegionID: os.Getenv("ALIBABA_CLOUD_REGION_ID"),
-		VPCID:    os.Getenv("ALIBABA_CLOUD_VPC_ID"),
 	}
 	if cfg.RegionID == "" {
 		cfg.RegionID = os.Getenv("ALIBABA_CLOUD_STS_REGION")
 	}
-	if cfg.RegionID != "" && (!needVPC || cfg.VPCID != "") {
+	if cfg.RegionID != "" && !needVPC {
 		return cfg, nil
 	}
 
 	m := metadata.NewMetaData(nil)
-	if needVPC && cfg.VPCID == "" {
+	if needVPC {
 		vpcID, err := m.VpcID()
 		if err != nil {
 			return cfg, fmt.Errorf("failed to get VPC ID from Metadata Service: %w", err)

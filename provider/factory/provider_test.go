@@ -19,8 +19,6 @@ package factory
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -167,13 +165,7 @@ func TestSelectProvider_Webhook(t *testing.T) {
 	require.NotNil(t, p)
 }
 
-func TestSelectProvider_AlibabaCloudRRSA(t *testing.T) {
-	tokenFile := filepath.Join(t.TempDir(), "rrsa-token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte("test-oidc-jwt"), 0o600))
-
-	t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "acs:ram::123456:role/external-dns")
-	t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "acs:ram::123456:oidc-provider/ack-rrsa-cluster")
-	t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", tokenFile)
+func TestSelectProvider_AlibabaCloud(t *testing.T) {
 	t.Setenv("ALIBABA_CLOUD_STS_REGION", "cn-hangzhou")
 
 	cfg := &externaldns.Config{
