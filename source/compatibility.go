@@ -63,10 +63,14 @@ func legacyEndpointsFromMateService(svc *v1.Service) []*endpoint.Endpoint {
 	// Create a corresponding endpoint for each configured external entrypoint.
 	for _, lb := range svc.Status.LoadBalancer.Ingress {
 		if lb.IP != "" {
-			endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP))
+			if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP); ep != nil {
+				endpoints = append(endpoints, ep)
+			}
 		}
 		if lb.Hostname != "" {
-			endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname))
+			if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname); ep != nil {
+				endpoints = append(endpoints, ep)
+			}
 		}
 	}
 
@@ -95,10 +99,14 @@ func legacyEndpointsFromMoleculeService(svc *v1.Service) []*endpoint.Endpoint {
 		// Create a corresponding endpoint for each configured external entrypoint.
 		for _, lb := range svc.Status.LoadBalancer.Ingress {
 			if lb.IP != "" {
-				endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP))
+				if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP); ep != nil {
+					endpoints = append(endpoints, ep)
+				}
 			}
 			if lb.Hostname != "" {
-				endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname))
+				if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname); ep != nil {
+					endpoints = append(endpoints, ep)
+				}
 			}
 		}
 	}
@@ -160,10 +168,14 @@ func legacyEndpointsFromDNSControllerNodePortService(svc *v1.Service, sc *servic
 				recordType := endpoint.SuitableType(address.Address)
 				// IPv6 addresses are labeled as NodeInternalIP despite being usable externally as well.
 				if isExternal && (address.Type == v1.NodeExternalIP || (sc.exposeInternalIPv6 && address.Type == v1.NodeInternalIP && recordType == endpoint.RecordTypeAAAA)) {
-					endpoints = append(endpoints, endpoint.NewEndpoint(hostname, recordType, address.Address))
+					if ep := endpoint.NewEndpoint(hostname, recordType, address.Address); ep != nil {
+						endpoints = append(endpoints, ep)
+					}
 				}
 				if isInternal && address.Type == v1.NodeInternalIP {
-					endpoints = append(endpoints, endpoint.NewEndpoint(hostname, recordType, address.Address))
+					if ep := endpoint.NewEndpoint(hostname, recordType, address.Address); ep != nil {
+						endpoints = append(endpoints, ep)
+					}
 				}
 			}
 		}
@@ -196,10 +208,14 @@ func legacyEndpointsFromDNSControllerLoadBalancerService(svc *v1.Service) []*end
 		// Create a corresponding endpoint for each configured external entrypoint.
 		for _, lb := range svc.Status.LoadBalancer.Ingress {
 			if lb.IP != "" {
-				endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP))
+				if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeA, lb.IP); ep != nil {
+					endpoints = append(endpoints, ep)
+				}
 			}
 			if lb.Hostname != "" {
-				endpoints = append(endpoints, endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname))
+				if ep := endpoint.NewEndpoint(hostname, endpoint.RecordTypeCNAME, lb.Hostname); ep != nil {
+					endpoints = append(endpoints, ep)
+				}
 			}
 		}
 	}
