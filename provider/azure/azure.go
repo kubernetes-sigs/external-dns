@@ -392,16 +392,7 @@ func (p *AzureProvider) updateRecords(ctx context.Context, updated azureChangeMa
 }
 
 func (p *AzureProvider) recordSetNameForZone(zone string, endpoint *endpoint.Endpoint) string {
-	// Remove the zone from the record set
-	name := endpoint.DNSName
-	name = name[:len(name)-len(zone)]
-	name = strings.TrimSuffix(name, ".")
-
-	// For root, use @
-	if name == "" {
-		return "@"
-	}
-	return name
+	return relativeRecordSetName(endpoint.DNSName, zone)
 }
 
 // Helper function (shared with test code)
