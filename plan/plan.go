@@ -320,7 +320,7 @@ func (p *Plan) appendEndpointUpdates(t planTable, changes *Changes, current *end
 
 func (p *Plan) needsUpdate(current, desired *endpoint.Endpoint) bool {
 	// NoopRegistry (OwnerID == "") stores no labels; comparing them would update on every sync.
-	// When an owner is set, detect label changes to preserve correct delete attribution (#6766).
+	// When an owner is set, detect label changes to preserve correct delete attribution.
 	return shouldUpdateTTL(desired, current) ||
 		targetChanged(desired, current) ||
 		p.providerSpecificChanged(desired, current) ||

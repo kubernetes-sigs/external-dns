@@ -1177,7 +1177,7 @@ func (suite *PlanTestSuite) TestHasChangesIgnoresRefObjects() {
 	suite.False(changes.HasChanges())
 }
 
-func (suite *PlanTestSuite) TestResourceLabelFollowsSelectedSource() {
+func TestResourceLabelFollowsSelectedSource(t *testing.T) {
 	const (
 		owner = "pwner"
 		svc   = "service/default/a"
@@ -1205,7 +1205,7 @@ func (suite *PlanTestSuite) TestResourceLabelFollowsSelectedSource() {
 		{name: "same label", ownerID: owner, current: svc, desired: svc},
 		{name: "no label", ownerID: owner},
 	} {
-		suite.Run(tc.name, func() {
+		t.Run(tc.name, func(t *testing.T) {
 			current := newEndpoint(tc.current, tc.ownerID)
 			changes := (&Plan{
 				Policies:       []Policy{&SyncPolicy{}},
@@ -1216,13 +1216,13 @@ func (suite *PlanTestSuite) TestResourceLabelFollowsSelectedSource() {
 			}).Calculate().Changes
 
 			if !tc.wantUpdate {
-				suite.False(changes.HasChanges())
+				assert.False(t, changes.HasChanges())
 				return
 			}
-			validateEntries(suite.T(), changes.Create, nil)
-			validateEntries(suite.T(), changes.Delete, nil)
-			validateEntries(suite.T(), changes.UpdateOld, []*endpoint.Endpoint{current})
-			validateEntries(suite.T(), changes.UpdateNew, []*endpoint.Endpoint{newEndpoint(tc.desired, tc.ownerID)})
+			validateEntries(t, changes.Create, nil)
+			validateEntries(t, changes.Delete, nil)
+			validateEntries(t, changes.UpdateOld, []*endpoint.Endpoint{current})
+			validateEntries(t, changes.UpdateNew, []*endpoint.Endpoint{newEndpoint(tc.desired, tc.ownerID)})
 		})
 	}
 }
