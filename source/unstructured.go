@@ -55,8 +55,9 @@ import (
 // +externaldns:source:provider-specific=false
 // +externaldns:source:validation=annotation
 type unstructuredSource struct {
-	templateEngine template.Engine
-	informers      []*informers.Informers[kubeinformers.GenericInformer]
+	templateEngine           template.Engine
+	informers                []*informers.Informers[kubeinformers.GenericInformer]
+	ignoreHostnameAnnotation bool
 }
 
 // unstructuredWrapper wraps an unstructured.Unstructured to provide both
@@ -140,8 +141,9 @@ func NewUnstructuredFQDNSource(
 	}
 
 	return &unstructuredSource{
-		templateEngine: cfg.TemplateEngine,
-		informers:      resourceInformers,
+		templateEngine:           cfg.TemplateEngine,
+		informers:                resourceInformers,
+		ignoreHostnameAnnotation: cfg.IgnoreHostnameAnnotation,
 	}, nil
 }
 
@@ -177,7 +179,10 @@ func (us *unstructuredSource) endpointsFromInformer(informer kubeinformers.Gener
 	for _, obj := range objs {
 		el := newUnstructuredWrapper(obj)
 
-		hosts := annotations.HostnamesFromAnnotations(el.GetAnnotations())
+		var hosts []string
+		if !us.ignoreHostnameAnnotation {
+			hosts = annotations.HostnamesFromAnnotations(el.GetAnnotations())
+		}
 		addrs := annotations.TargetsFromTargetAnnotation(el.GetAnnotations())
 		annotationEdps := endpoint.EndpointsForHostsAndTargets(hosts, addrs)
 
