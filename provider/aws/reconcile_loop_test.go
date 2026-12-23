@@ -547,17 +547,18 @@ func TestReconcileLoopRecordTypeTransition(t *testing.T) {
 			h.mustSettle([]*endpoint.Endpoint{cnameTo("app", tr.from)})
 			host := "app." + reconcileZone
 			before := h.targets(host)
+			txtBefore := h.ownershipTXTNames(host)
 
 			_, err := h.settle([]*endpoint.Endpoint{cnameTo("app", tr.to)})
 			require.ErrorIsf(t, err, provider.SoftError,
 				"upsert-only cannot complete a record type change, Route 53 rejects the batch; zone:\n  %s",
 				h.zone())
 
-			// What matters is that the records people resolve are still the ones they
-			// were. Ownership TXT records go out in their own change batch, so the ones
-			// belonging to the record type which could not be created are left behind.
 			require.Equalf(t, before, h.targets(host),
 				"the rejected transition changed the records being served; zone:\n  %s", h.zone())
+			// The new type's ownership TXT records are rejected in the same batch as its records.
+			require.Equalf(t, txtBefore, h.ownershipTXTNames(host),
+				"the rejected transition left ownership TXT records behind; zone:\n  %s", h.zone())
 		})
 	}
 }
