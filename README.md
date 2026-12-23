@@ -144,6 +144,7 @@ from the usage of any externally developed webhook.
 | ClouDNS               | https://github.com/rwunderer/external-dns-cloudns-webhook            |
 | ConnByte              | https://github.com/SteffenBarthel/external-dns-connbyte-webhook      |
 | Contabo               | https://github.com/hayone1/external-dns-contabo-webhook              |
+| Control D             | https://github.com/j0sh3rs/external-dns-controld-webhook             |
 | deSEC                 | https://github.com/michelangelomo/external-dns-desec-provider        |
 | DigitalOcean          | https://github.com/amoniacou/external-dns-digitalocean-webhook       |
 | DNScale               | https://github.com/dnscaleou/external-dns-webhook-dnscale            |
