@@ -133,6 +133,29 @@ func TestTemplateEngineIsConfigured(t *testing.T) {
 	assert.True(t, configured.IsConfigured())
 }
 
+func TestEngineHasDNSNameTemplate(t *testing.T) {
+	tests := []struct {
+		name       string
+		fqdn       []string
+		target     []string
+		fqdnTarget []string
+		want       bool
+	}{
+		{name: "no templates"},
+		{name: "FQDN template", fqdn: []string{"{{ .Name }}.example.com"}, want: true},
+		{name: "target template only", target: []string{"{{ .Name }}.example.com"}},
+		{name: "FQDN-target template", fqdnTarget: []string{"{{ .Name }}.example.com:{{ .Name }}.target.example.com"}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, err := NewEngine(tt.fqdn, tt.target, tt.fqdnTarget, false)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, e.HasDNSNameTemplate())
+		})
+	}
+}
+
 func TestEngine_Combining(t *testing.T) {
 	t.Run("false when not set", func(t *testing.T) {
 		e, err := NewEngine([]string{"{{ .Name }}.example.com"}, nil, nil, false)
