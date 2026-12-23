@@ -1658,6 +1658,12 @@ func TestAWSChangesByZones(t *testing.T) {
 				Name: aws.String("wambo.bar.example.org"), TTL: aws.Int64(20),
 			},
 		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
+			},
+		},
 	}
 
 	zones := map[string]*profiledZone{
@@ -1708,6 +1714,12 @@ func TestAWSChangesByZones(t *testing.T) {
 				Name: aws.String("wambo.foo.example.org"), TTL: aws.Int64(10),
 			},
 		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
+			},
+		},
 	})
 
 	validateAWSChangeRecords(t, changesByZone["bar-example-org"], Route53Changes{
@@ -1739,32 +1751,6 @@ func TestAWSChangesByZones(t *testing.T) {
 			},
 		},
 	})
-}
-
-func TestAWSChangesByZonesIgnoresCase(t *testing.T) {
-	changes := Route53Changes{
-		{
-			Action: route53types.ChangeActionCreate,
-			ResourceRecordSet: &route53types.ResourceRecordSet{
-				Name: aws.String("app.Extdns-Test.internal"), TTL: aws.Int64(1),
-			},
-		},
-	}
-
-	zones := map[string]*profiledZone{
-		"extdns-test": {
-			profile: defaultAWSProfile,
-			zone: &route53types.HostedZone{
-				Id:     aws.String("extdns-test"),
-				Name:   aws.String("extdns-test.internal."),
-				Config: &route53types.HostedZoneConfig{PrivateZone: true},
-			},
-		},
-	}
-
-	got := changesByZone(zones, changes)
-	require.Len(t, got, 1)
-	validateAWSChangeRecords(t, got["extdns-test"], changes)
 }
 
 func TestAWSChangesByZonesHostedZoneIDPin(t *testing.T) {
@@ -2989,6 +2975,8 @@ func TestAWSSuitableZones(t *testing.T) {
 		"example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-org-private"), Name: aws.String("example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
 		// Private subdomain
 		"bar-example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("bar-example-org-private"), Name: aws.String("bar.example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
+		// Public domain with a mixed-case name
+		"example-com": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-com"), Name: aws.String("Example.COM.")}},
 	}
 
 	for _, tc := range []struct {
@@ -3009,6 +2997,9 @@ func TestAWSSuitableZones(t *testing.T) {
 		// DNS names are case-insensitive
 		{"foo.Example.ORG.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
 		{"Foo.Bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
+		{"foo.example.com.", []*profiledZone{zones["example-com"]}},
+		{"Foo.Example.COM.", []*profiledZone{zones["example-com"]}},
+		{"example.com.", []*profiledZone{zones["example-com"]}},
 	} {
 		suitableZones := suitableZones(tc.hostname, zones)
 		sort.Slice(suitableZones, func(i, j int) bool {
@@ -4189,14 +4180,4 @@ func TestAWSCanonicalHostedZoneNotExistEuropeanSovereignCloud(t *testing.T) {
 
 	assert.Empty(t, zone, "no canonical zone should be returned for an unknown region")
 	assert.Containsf(t, buf.String(), "Could not find canonical hosted zone for domain", host)
-}
-
-func TestAWSSuitableZonesMixedCaseZoneName(t *testing.T) {
-	zones := map[string]*profiledZone{
-		"example-org": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-org"), Name: aws.String("Example.ORG.")}},
-	}
-
-	for _, hostname := range []string{"foo.example.org.", "Foo.Example.ORG.", "example.org."} {
-		assert.Equal(t, []*profiledZone{zones["example-org"]}, suitableZones(hostname, zones), hostname)
-	}
 }
