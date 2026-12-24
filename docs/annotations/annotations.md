@@ -428,6 +428,10 @@ and creating an AAAA alias record would fail.
 
 Note: The `A` and `AAAA` values are currently only supported by the AWS Route53 provider — AWS-SD does not support them (see below).
 
+Set the value to `false` to keep a CNAME record for the resource, even when `--prefer-alias` is set
+or, on AWS, when the target is a load balancer. A CNAME is not allowed at the zone apex, so do not
+set `false` on an apex record.
+
 Annotation values are case-insensitive.
 
 #### Example: IPv4-only alias target
@@ -456,7 +460,9 @@ record types (e.g. MX, SRV, TXT) that have this annotation set will be rejected.
 
 **Supported providers:**
 
-- **AWS**: This annotation is only relevant if the `--aws-prefer-cname` flag is specified.
+- **AWS**: `true`, `A` and `AAAA` are only relevant if the `--aws-prefer-cname` flag is specified,
+  since load-balancer targets get alias records by default. `false` keeps a CNAME for a
+  load-balancer target.
 - **AWS-SD** (Cloud Map): For a CNAME endpoint whose target is a recognized AWS load-balancer
   hostname, `alias: "true"` requests a new Cloud Map service with both `A` and `AAAA` DNS
   records instead of the default `A`-only alias. `AWS_ALIAS_DNS_NAME` instance registration
