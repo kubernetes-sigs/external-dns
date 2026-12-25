@@ -1658,6 +1658,12 @@ func TestAWSChangesByZones(t *testing.T) {
 				Name: aws.String("wambo.bar.example.org"), TTL: aws.Int64(20),
 			},
 		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
+			},
+		},
 	}
 
 	zones := map[string]*profiledZone{
@@ -1706,6 +1712,12 @@ func TestAWSChangesByZones(t *testing.T) {
 			Action: route53types.ChangeActionDelete,
 			ResourceRecordSet: &route53types.ResourceRecordSet{
 				Name: aws.String("wambo.foo.example.org"), TTL: aws.Int64(10),
+			},
+		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
 			},
 		},
 	})
@@ -2963,6 +2975,8 @@ func TestAWSSuitableZones(t *testing.T) {
 		"example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-org-private"), Name: aws.String("example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
 		// Private subdomain
 		"bar-example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("bar-example-org-private"), Name: aws.String("bar.example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
+		// Public domain with a mixed-case name
+		"example-com": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-com"), Name: aws.String("Example.COM.")}},
 	}
 
 	for _, tc := range []struct {
@@ -2979,6 +2993,13 @@ func TestAWSSuitableZones(t *testing.T) {
 		{"foo.bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
 		{"foo.example.org.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
 		{"foo.kubernetes.io.", nil},
+
+		// DNS names are case-insensitive
+		{"foo.Example.ORG.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
+		{"Foo.Bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
+		{"foo.example.com.", []*profiledZone{zones["example-com"]}},
+		{"Foo.Example.COM.", []*profiledZone{zones["example-com"]}},
+		{"example.com.", []*profiledZone{zones["example-com"]}},
 	} {
 		suitableZones := suitableZones(tc.hostname, zones)
 		sort.Slice(suitableZones, func(i, j int) bool {
