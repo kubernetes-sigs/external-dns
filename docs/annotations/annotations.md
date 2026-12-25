@@ -22,6 +22,7 @@ The following table documents which sources support which annotations:
 | Service      | Yes        | Yes[^1]  | Yes[^1][^2]       | Yes[^3] |             | Yes     | Yes                 |
 | Skipper      | Yes        | Yes[^1]  |                   | Yes     |             | Yes     | Yes                 |
 | Traefik      |            | Yes[^1]  |                   | Yes[^6] | Yes         | Yes     | Yes                 |
+| Unstructured |            | Yes[^1]  |                   | Yes     |             | Yes     |                     |
 
 [^1]: Unless the `--ignore-hostname-annotation` flag is specified.
 [^2]: Only behaves differently than `hostname` for `Service`s of type `ClusterIP` or `LoadBalancer`.
