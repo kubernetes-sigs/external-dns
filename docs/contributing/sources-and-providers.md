@@ -273,16 +273,16 @@ func (p *MyProvider) GetDomainFilter() endpoint.DomainFilterInterface {
     // Apply your own configured filter to keep only zones this provider manages.
     filteredZones := applyDomainFilter(zones)
 
-    names := make([]string, 0, len(zones))
+    names := make([]string, 0, len(filteredZones))
     for _, z := range filteredZones {
-        names = append(names, z.Name, "."+z.Name)
+        names = append(names, z.Name)
     }
     return endpoint.NewDomainFilter(names)
 }
 ```
 
-Each zone name is added twice — as a bare domain (`example.com`) and with a leading dot
-(`.example.com`) — so the filter matches both exact records and subdomains.
+A bare zone name (`example.com`) matches the zone apex and every subdomain, so no
+leading-dot variant (`.example.com`) is needed.
 
 For example, suppose the provider manages four zones:
 
@@ -297,11 +297,9 @@ legacy.internal.net
 
 ```go
 MatchAllDomainFilters{
-    <empty>,                                        // no CLI flag, matches everything
-    [api.example.com, .api.example.com,
-     prod.myapp.io,   .prod.myapp.io,
-     staging.myapp.io, .staging.myapp.io,
-     legacy.internal.net, .legacy.internal.net],   // only provider-managed zones
+    <empty>,                  // no CLI flag, matches everything
+    [api.example.com, prod.myapp.io,
+     staging.myapp.io, legacy.internal.net], // only provider-managed zones
 }
 ```
 
@@ -312,11 +310,9 @@ is left untouched, even if records pointing to it appear in sources.
 
 ```go
 MatchAllDomainFilters{
-    myapp.io,                                       // CLI flag
-    [api.example.com, .api.example.com,
-     prod.myapp.io,   .prod.myapp.io,
-     staging.myapp.io, .staging.myapp.io,
-     legacy.internal.net, .legacy.internal.net],
+    myapp.io,                 // CLI flag
+    [api.example.com, prod.myapp.io,
+     staging.myapp.io, legacy.internal.net],
 }
 ```
 
@@ -334,9 +330,8 @@ the controller does nothing:
 
 ```go
 MatchAllDomainFilters{
-    c.com,               // CLI flag
-    [a.com, .a.com,      // provider zones — no overlap with c.com
-     b.com, .b.com],
+    c.com,          // CLI flag
+    [a.com, b.com], // provider zones — no overlap with c.com
 }
 ```
 
@@ -353,7 +348,7 @@ must be stripped first:
 // API returns:  "foo.example.com."
 // Filter needs: "foo.example.com"
 name := strings.TrimSuffix(z.Name, ".")
-names = append(names, name, "."+name)
+names = append(names, name)
 ```
 
 #### Summary
@@ -373,7 +368,7 @@ manage.
 `GetDomainFilter()` must have a unit test. See `TestAWSProvider_GetDomainFilter` for a
 reference. At minimum, test that:
 
-* Zone names are correctly mapped to filter entries (including the leading-dot variant)
+* Zone names are correctly mapped to filter entries, apex and subdomains included
 * An error from `ListZones` returns an empty `DomainFilter` gracefully
 
 ## Error Handling
