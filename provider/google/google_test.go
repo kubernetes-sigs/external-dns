@@ -216,7 +216,7 @@ func isValidRecordSet(recordSet *dns.ResourceRecordSet) bool {
 				return false
 			}
 		}
-	case endpoint.RecordTypeA, endpoint.RecordTypeTXT:
+	case endpoint.RecordTypeA, endpoint.RecordTypeTXT, endpoint.RecordTypeTLSA:
 		if slices.ContainsFunc(recordSet.Rrdatas, hasTrailingDot) {
 			return false
 		}
@@ -417,7 +417,9 @@ func TestGoogleApplyChanges(t *testing.T) {
 		nil,
 	)
 
+	tlsaTarget := "3 1 1 " + strings.Repeat("ab", 32)
 	createRecords := []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("_443._tcp.create-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeTLSA, 600, tlsaTarget),
 		endpoint.NewEndpoint("create-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, "8.8.8.8"),
 		endpoint.NewEndpointWithTTL("create-test-ttl.zone-2.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, endpoint.TTL(15), "8.8.4.4"),
 		endpoint.NewEndpoint("create-test-cname.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeCNAME, "foo.elb.amazonaws.com"),
@@ -460,6 +462,7 @@ func TestGoogleApplyChanges(t *testing.T) {
 	require.NoError(t, err)
 
 	validateEndpoints(t, records, []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("_443._tcp.create-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeTLSA, 600, tlsaTarget),
 		endpoint.NewEndpointWithTTL("create-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, defaultTTL, "8.8.8.8"),
 		endpoint.NewEndpointWithTTL("update-test.zone-1.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, defaultTTL, "1.2.3.4"),
 		endpoint.NewEndpointWithTTL("create-test-ttl.zone-2.ext-dns-test-2.gcp.zalan.do", endpoint.RecordTypeA, endpoint.TTL(15), "8.8.4.4"),
@@ -923,7 +926,7 @@ func clearGoogleRecords(t *testing.T, provider *GoogleProvider, zone string) {
 	provider.resourceRecordSetsClient.List(provider.project, zone).Pages(t.Context(), func(resp *dns.ResourceRecordSetsListResponse) error {
 		for _, r := range resp.Rrsets {
 			switch r.Type {
-			case endpoint.RecordTypeA, endpoint.RecordTypeCNAME:
+			case endpoint.RecordTypeA, endpoint.RecordTypeCNAME, endpoint.RecordTypeTLSA:
 				recordSets = append(recordSets, r)
 			}
 		}
