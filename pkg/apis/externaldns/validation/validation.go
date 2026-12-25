@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"sigs.k8s.io/external-dns/apis/v1alpha1"
+	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/sets"
 	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	extdnshttp "sigs.k8s.io/external-dns/pkg/http"
@@ -59,6 +60,7 @@ func ValidateConfig(cfg *externaldns.Config) error {
 		validatorFunc(validateKubeAPILimits),
 		validatorFunc(validatePTRConfig),
 		validatorFunc(validateNamespaces),
+		validatorFunc(validateRecordTypes),
 		validatorFunc(validateCRDSourceGVK),
 		validatorFunc(validateWebhookSource),
 	}
@@ -155,6 +157,26 @@ func validateNamespaces(cfg *externaldns.Config) field.ErrorList {
 		return field.ErrorList{field.Invalid(field.NewPath("namespace"), cfg.Namespaces, "--namespace accepts a single value with the following sources: "+strings.Join(unsupported, ", "))}
 	}
 	return nil
+}
+
+// validateRecordTypes rejects unknown record types, which would otherwise never match
+// and silently leave the intended records unmanaged.
+func validateRecordTypes(cfg *externaldns.Config) field.ErrorList {
+	var errs field.ErrorList
+	for _, flag := range []struct {
+		name  string
+		types []string
+	}{
+		{"managed-record-types", cfg.ManagedDNSRecordTypes},
+		{"exclude-record-types", cfg.ExcludeDNSRecordTypes},
+	} {
+		for _, recordType := range flag.types {
+			if !slices.Contains(endpoint.KnownRecordTypes, recordType) {
+				errs = append(errs, field.NotSupported(field.NewPath(flag.name), recordType, endpoint.KnownRecordTypes))
+			}
+		}
+	}
+	return errs
 }
 
 // The CRD source ignores these flags, so fail fast.
