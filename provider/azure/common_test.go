@@ -84,3 +84,28 @@ func Test_parseMxTarget(t *testing.T) {
 		})
 	}
 }
+
+func Test_relativeRecordSetName(t *testing.T) {
+	tests := []struct {
+		name    string
+		dnsName string
+		zone    string
+		want    string
+	}{
+		{name: "zone apex", dnsName: "example.com", zone: "example.com", want: "@"},
+		{name: "subdomain", dnsName: "foo.example.com", zone: "example.com", want: "foo"},
+		{name: "nested subdomain", dnsName: "a.b.example.com", zone: "example.com", want: "a.b"},
+		{name: "case of ascii labels is kept", dnsName: "WWW.Example.com", zone: "example.com", want: "WWW"},
+		{name: "underscore label", dnsName: "_acme-challenge.example.com", zone: "example.com", want: "_acme-challenge"},
+		{name: "unicode apex of a punycode zone", dnsName: "bücher.example", zone: "xn--bcher-kva.example", want: "@"},
+		{name: "unicode subdomain of a punycode zone", dnsName: "www.bücher.example", zone: "xn--bcher-kva.example", want: "www"},
+		{name: "long subdomain of a punycode zone", dnsName: "verylongsubdomain.bücher.example", zone: "xn--bcher-kva.example", want: "verylongsubdomain"},
+		{name: "punycode subdomain of a punycode zone", dnsName: "www.xn--bcher-kva.example", zone: "xn--bcher-kva.example", want: "www"},
+		{name: "unicode label in the record name", dnsName: "café.example.com", zone: "example.com", want: "xn--caf-dma"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, relativeRecordSetName(tt.dnsName, tt.zone))
+		})
+	}
+}
