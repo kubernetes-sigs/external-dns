@@ -8,6 +8,10 @@ metadata:
   {{- end }}
   labels:
     {{- include "external-dns.labels" . | nindent 4 }}
+  {{- with .Values.rbac.roleAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 rules:
 {{- if and (not .Values.namespaced) (or (has "node" .Values.sources) (has "pod" .Values.sources) (has "service" .Values.sources) (has "contour-httpproxy" .Values.sources) (has "gloo-proxy" .Values.sources) (has "openshift-route" .Values.sources) (has "skipper-routegroup" .Values.sources)) }}
   - apiGroups: [""]
