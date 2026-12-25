@@ -48,7 +48,7 @@ import (
 // +externaldns:source:filters=annotation,label
 // +externaldns:source:namespace=all,single,multiple
 // +externaldns:source:fqdn-template=true
-// +externaldns:source:provider-specific=false
+// +externaldns:source:provider-specific=true
 // +externaldns:source:events=true
 // +externaldns:source:validation=annotation
 type podSource struct {
@@ -147,8 +147,11 @@ func (ps *podSource) Endpoints(_ context.Context) ([]*endpoint.Endpoint, error) 
 			return nil, err
 		}
 
+		providerSpecific, setIdentifier := annotations.ProviderSpecificAnnotations(pod.Annotations)
 		for _, ep := range podEndpoints {
 			ep.WithLabel(endpoint.ResourceLabelKey, fmt.Sprintf("%s/%s/%s", types.Pod, pod.Namespace, pod.Name))
+			ep.ProviderSpecific = providerSpecific
+			ep.SetIdentifier = setIdentifier
 		}
 
 		endpoint.AttachRefObject(podEndpoints, events.NewObjectReference(pod, types.Pod))
