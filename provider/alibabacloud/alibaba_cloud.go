@@ -23,9 +23,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/alidns"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/pvtz"
@@ -33,9 +34,8 @@ import (
 	"github.com/goccy/go-yaml"
 	log "github.com/sirupsen/logrus"
 
-	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
-
 	"sigs.k8s.io/external-dns/endpoint"
+	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
 )
@@ -74,18 +74,13 @@ type AlibabaCloudProvider struct {
 	dnsClient            AlibabaCloudDNSAPI
 	pvtzClient           AlibabaCloudPrivateZoneAPI
 	privateZone          bool
-	clientLock           sync.RWMutex
-	nextExpire           time.Time
 }
 
 type alibabaCloudConfig struct {
-	RegionID        string    `json:"regionId"        yaml:"regionId"`
-	AccessKeyID     string    `json:"accessKeyId"     yaml:"accessKeyId"`
-	AccessKeySecret string    `json:"accessKeySecret" yaml:"accessKeySecret"`
-	VPCID           string    `json:"vpcId"           yaml:"vpcId"`
-	RoleName        string    `json:"-"               yaml:"-"` // For ECS RAM role only
-	StsToken        string    `json:"-"               yaml:"-"`
-	ExpireTime      time.Time `json:"-"               yaml:"-"`
+	RegionID        string `json:"regionId"        yaml:"regionId"`
+	AccessKeyID     string `json:"accessKeyId"     yaml:"accessKeyId"`
+	AccessKeySecret string `json:"accessKeySecret" yaml:"accessKeySecret"`
+	VPCID           string `json:"vpcId"           yaml:"vpcId"`
 }
 
 type alibabaPrivateZone struct {
@@ -100,6 +95,8 @@ const (
 	nullHostAlibabaCloud                    = "@"
 	pVTZDoamin                              = "pvtz.aliyuncs.com"
 	defaultAlibabaCloudRequestScheme        = "https"
+	defaultPvtzRegionID                     = "cn-hangzhou"
+	privateZoneType                         = "private"
 )
 
 // New creates an Alibaba Cloud provider from the given configuration.
@@ -107,117 +104,76 @@ func New(_ context.Context, cfg *externaldns.Config, domainFilter *endpoint.Doma
 	return newProvider(cfg.AlibabaCloudConfigFile, domainFilter, provider.NewZoneIDFilter(cfg.ZoneIDFilter), cfg.AlibabaCloudZoneType, cfg.DryRun)
 }
 
-// newAlibabaCloudProvider creates a new Alibaba Cloud provider.
-//
-// Returns the provider or an error if a provider could not be created.
-func newProvider(configFile string, domainFilter *endpoint.DomainFilter, zoneIDFileter provider.ZoneIDFilter, zoneType string, dryRun bool) (*AlibabaCloudProvider, error) {
+func newProvider(configFile string, domainFilter *endpoint.DomainFilter, zoneIDFilter provider.ZoneIDFilter, zoneType string, dryRun bool) (*AlibabaCloudProvider, error) {
 	cfg := alibabaCloudConfig{}
 	if configFile != "" {
 		contents, err := os.ReadFile(configFile)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read Alibaba Cloud config file '%s': %w", configFile, err)
 		}
-		err = yaml.Unmarshal(contents, &cfg)
-		if err != nil {
+		if err := yaml.Unmarshal(contents, &cfg); err != nil {
 			return nil, fmt.Errorf("failed to parse Alibaba Cloud config file '%s': %w", configFile, err)
 		}
 	} else {
-		var tmpError error
-		cfg, tmpError = getCloudConfigFromStsToken()
-		if tmpError != nil {
-			return nil, fmt.Errorf("failed to getCloudConfigFromStsToken: %w", tmpError)
+		var err error
+		cfg, err = defaultCloudConfig(zoneType == privateZoneType)
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	// Public DNS service
-	var dnsClient AlibabaCloudDNSAPI
-	var err error
-
-	if cfg.RoleName == "" {
-		dnsClient, err = alidns.NewClientWithAccessKey(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-		)
-	} else {
-		dnsClient, err = alidns.NewClientWithStsToken(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-			cfg.StsToken,
-		)
+	var cred auth.Credential
+	if cfg.AccessKeyID != "" {
+		cred = credentials.NewAccessKeyCredential(cfg.AccessKeyID, cfg.AccessKeySecret)
 	}
-
+	// nil uses the SDK default credential chain (env, RRSA/OIDC, profiles, ECS RAM role, URI).
+	sdkCfg := sdk.NewConfig()
+	dnsClient, err := alidns.NewClientWithOptions(cfg.RegionID, sdkCfg, cred)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Alibaba Cloud DNS client: %w", err)
 	}
-
-	// Private DNS service
-	var pvtzClient AlibabaCloudPrivateZoneAPI
-	if cfg.RoleName == "" {
-		pvtzClient, err = pvtz.NewClientWithAccessKey(
-			"cn-hangzhou", // The Private Zone location is fixed
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-		)
-	} else {
-		pvtzClient, err = pvtz.NewClientWithStsToken(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-			cfg.StsToken,
-		)
-	}
-
+	pvtzClient, err := pvtz.NewClientWithOptions(defaultPvtzRegionID, sdkCfg, cred)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to create Alibaba Cloud PrivateZone client: %w", err)
 	}
 
-	provider := &AlibabaCloudProvider{
+	return &AlibabaCloudProvider{
 		domainFilter: domainFilter,
-		zoneIDFilter: zoneIDFileter,
+		zoneIDFilter: zoneIDFilter,
 		vpcID:        cfg.VPCID,
 		dryRun:       dryRun,
 		dnsClient:    dnsClient,
 		pvtzClient:   pvtzClient,
-		privateZone:  zoneType == "private",
-	}
-
-	if cfg.RoleName != "" {
-		provider.setNextExpire(cfg.ExpireTime)
-		go provider.refreshStsToken(1 * time.Second)
-	}
-	return provider, nil
+		privateZone:  zoneType == privateZoneType,
+	}, nil
 }
 
-func getCloudConfigFromStsToken() (alibabaCloudConfig, error) {
-	cfg := alibabaCloudConfig{}
-	// Load config from Metadata Service
+func defaultCloudConfig(needVPC bool) (alibabaCloudConfig, error) {
+	cfg := alibabaCloudConfig{
+		RegionID: os.Getenv("ALIBABA_CLOUD_REGION_ID"),
+	}
+	if cfg.RegionID == "" {
+		cfg.RegionID = os.Getenv("ALIBABA_CLOUD_STS_REGION")
+	}
+	if cfg.RegionID != "" && !needVPC {
+		return cfg, nil
+	}
+
 	m := metadata.NewMetaData(nil)
-	roleName := ""
-	var err error
-	if roleName, err = m.RoleName(); err != nil {
-		return cfg, fmt.Errorf("failed to get role name from Metadata Service: %w", err)
+	if needVPC {
+		vpcID, err := m.VpcID()
+		if err != nil {
+			return cfg, fmt.Errorf("failed to get VPC ID from Metadata Service: %w", err)
+		}
+		cfg.VPCID = vpcID
 	}
-	vpcID, err := m.VpcID()
-	if err != nil {
-		return cfg, fmt.Errorf("failed to get VPC ID from Metadata Service: %w", err)
+	if cfg.RegionID == "" {
+		regionID, err := m.Region()
+		if err != nil {
+			return cfg, fmt.Errorf("failed to get Region ID from Metadata Service: %w", err)
+		}
+		cfg.RegionID = regionID
 	}
-	regionID, err := m.Region()
-	if err != nil {
-		return cfg, fmt.Errorf("failed to get Region ID from Metadata Service: %w", err)
-	}
-	role, err := m.RamRoleToken(roleName)
-	if err != nil {
-		return cfg, fmt.Errorf("failed to get STS Token from Metadata Service: %w", err)
-	}
-	cfg.RegionID = regionID
-	cfg.RoleName = roleName
-	cfg.VPCID = vpcID
-	cfg.AccessKeyID = role.AccessKeyId
-	cfg.AccessKeySecret = role.AccessKeySecret
-	cfg.StsToken = role.SecurityToken
-	cfg.ExpireTime = role.Expiration
 	return cfg, nil
 }
 
@@ -245,79 +201,6 @@ func (p *AlibabaCloudProvider) ApplyChanges(_ context.Context, changes *plan.Cha
 		return p.applyChangesForPrivateZone(changes)
 	}
 	return p.applyChangesForDNS(changes)
-}
-
-func (p *AlibabaCloudProvider) getDNSClient() AlibabaCloudDNSAPI {
-	p.clientLock.RLock()
-	defer p.clientLock.RUnlock()
-	return p.dnsClient
-}
-
-func (p *AlibabaCloudProvider) getPvtzClient() AlibabaCloudPrivateZoneAPI {
-	p.clientLock.RLock()
-	defer p.clientLock.RUnlock()
-	return p.pvtzClient
-}
-
-func (p *AlibabaCloudProvider) setNextExpire(expireTime time.Time) {
-	p.clientLock.Lock()
-	defer p.clientLock.Unlock()
-	p.nextExpire = expireTime
-}
-
-func (p *AlibabaCloudProvider) refreshStsToken(sleepTime time.Duration) {
-	for {
-		time.Sleep(sleepTime)
-		now := time.Now()
-		utcLocation, err := time.LoadLocation("")
-		if err != nil {
-			log.Errorf("Get utc time error %v", err)
-			continue
-		}
-		nowTime := now.In(utcLocation)
-		p.clientLock.RLock()
-		sleepTime = p.nextExpire.Sub(nowTime)
-		p.clientLock.RUnlock()
-		log.Infof("Distance expiration time %v", sleepTime)
-		if sleepTime < 10*time.Minute {
-			sleepTime = time.Second * 1
-		} else {
-			sleepTime = 9 * time.Minute
-			log.Info("Next fetch sts sleep interval : ", sleepTime.String())
-			continue
-		}
-		cfg, err := getCloudConfigFromStsToken()
-		if err != nil {
-			log.Errorf("Failed to getCloudConfigFromStsToken: %v", err)
-			continue
-		}
-		dnsClient, err := alidns.NewClientWithStsToken(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-			cfg.StsToken,
-		)
-		if err != nil {
-			log.Errorf("Failed to new client with sts token %v", err)
-			continue
-		}
-		pvtzClient, err := pvtz.NewClientWithStsToken(
-			cfg.RegionID,
-			cfg.AccessKeyID,
-			cfg.AccessKeySecret,
-			cfg.StsToken,
-		)
-		if err != nil {
-			log.Errorf("Failed to new client with sts token %v", err)
-			continue
-		}
-		log.Infof("Refresh client from sts token, next expire time %v", cfg.ExpireTime)
-		p.clientLock.Lock()
-		p.dnsClient = dnsClient
-		p.pvtzClient = pvtzClient
-		p.nextExpire = cfg.ExpireTime
-		p.clientLock.Unlock()
-	}
 }
 
 func (p *AlibabaCloudProvider) getDNSName(rr, domain string) string {
@@ -447,7 +330,7 @@ func (p *AlibabaCloudProvider) getDomainRecords(domainName string) ([]alidns.Rec
 	request.PageNumber = "1"
 	request.Scheme = defaultAlibabaCloudRequestScheme
 	for {
-		response, err := p.getDNSClient().DescribeDomainRecords(request)
+		response, err := p.dnsClient.DescribeDomainRecords(request)
 		if err != nil {
 			log.Errorf("Failed to describe domain records for Alibaba Cloud DNS: %v", err)
 			return nil, err
@@ -549,7 +432,7 @@ func (p *AlibabaCloudProvider) createRecord(endpoint *endpoint.Endpoint, target 
 		return nil
 	}
 
-	response, err := p.getDNSClient().AddDomainRecord(request)
+	response, err := p.dnsClient.AddDomainRecord(request)
 	if err == nil {
 		log.Infof("Create %s record named '%s' to '%s' with ttl %d for Alibaba Cloud DNS: Record ID=%s", endpoint.RecordType, endpoint.DNSName, target, ttl, response.RecordId)
 	} else {
@@ -575,7 +458,7 @@ func (p *AlibabaCloudProvider) deleteRecord(record alidns.Record, endpoint *endp
 	request := alidns.CreateDeleteDomainRecordRequest()
 	request.RecordId = record.RecordId
 	request.Scheme = defaultAlibabaCloudRequestScheme
-	response, err := p.getDNSClient().DeleteDomainRecord(request)
+	response, err := p.dnsClient.DeleteDomainRecord(request)
 	if err == nil {
 		log.Infof("Delete record id %s in Alibaba Cloud DNS", response.RecordId)
 	} else {
@@ -600,7 +483,7 @@ func (p *AlibabaCloudProvider) updateRecord(record alidns.Record, endpoint *endp
 	if ttl != 0 {
 		request.TTL = requests.NewInteger(ttl)
 	}
-	response, err := p.getDNSClient().UpdateDomainRecord(request)
+	response, err := p.dnsClient.UpdateDomainRecord(request)
 	if err == nil {
 		log.Infof("Update record id '%s' in Alibaba Cloud DNS", response.RecordId)
 	} else {
@@ -698,7 +581,7 @@ func (p *AlibabaCloudProvider) matchVPC(zoneID string) bool {
 	request.ZoneId = zoneID
 	request.Domain = pVTZDoamin
 	request.Scheme = defaultAlibabaCloudRequestScheme
-	response, err := p.getPvtzClient().DescribeZoneInfo(request)
+	response, err := p.pvtzClient.DescribeZoneInfo(request)
 	if err != nil {
 		log.Errorf("Failed to describe zone info %s in Alibaba Cloud DNS: %v", zoneID, err)
 		return false
@@ -722,7 +605,7 @@ func (p *AlibabaCloudProvider) privateZones() ([]pvtz.Zone, error) {
 	request.Domain = pVTZDoamin
 	request.Scheme = defaultAlibabaCloudRequestScheme
 	for {
-		response, err := p.getPvtzClient().DescribeZones(request)
+		response, err := p.pvtzClient.DescribeZones(request)
 		if err != nil {
 			log.Errorf("Failed to describe zones in Alibaba Cloud DNS: %v", err)
 			return nil, err
@@ -772,7 +655,7 @@ func (p *AlibabaCloudProvider) getPrivateZones() (map[string]*alibabaPrivateZone
 		var records []pvtz.Record
 
 		for {
-			response, err := p.getPvtzClient().DescribeZoneRecords(request)
+			response, err := p.pvtzClient.DescribeZoneRecords(request)
 			if err != nil {
 				log.Errorf("Failed to describe zone record '%s' in Alibaba Cloud DNS: %v", zone.ZoneId, err)
 				return nil, err
@@ -880,7 +763,7 @@ func (p *AlibabaCloudProvider) createPrivateZoneRecord(zones map[string]*alibaba
 		return nil
 	}
 
-	response, err := p.getPvtzClient().AddZoneRecord(request)
+	response, err := p.pvtzClient.AddZoneRecord(request)
 	if err == nil {
 		log.Infof("Create %s record named '%s' to '%s' with ttl %d for Alibaba Cloud Private Zone: Record ID=%d", endpoint.RecordType, endpoint.DNSName, target, ttl, response.RecordId)
 	} else {
@@ -908,7 +791,7 @@ func (p *AlibabaCloudProvider) deletePrivateZoneRecord(record pvtz.Record, endpo
 	request.Domain = pVTZDoamin
 	request.Scheme = defaultAlibabaCloudRequestScheme
 
-	response, err := p.getPvtzClient().DeleteZoneRecord(request)
+	response, err := p.pvtzClient.DeleteZoneRecord(request)
 	if err == nil {
 		log.Infof("Delete record id '%d' in Alibaba Cloud Private Zone", response.RecordId)
 	} else {
@@ -980,7 +863,7 @@ func (p *AlibabaCloudProvider) updatePrivateZoneRecord(record pvtz.Record, endpo
 	if ttl != 0 {
 		request.Ttl = requests.NewInteger(ttl)
 	}
-	response, err := p.getPvtzClient().UpdateZoneRecord(request)
+	response, err := p.pvtzClient.UpdateZoneRecord(request)
 	if err == nil {
 		log.Infof("Update record id '%d' in Alibaba Cloud Private Zone", response.RecordId)
 	} else {
