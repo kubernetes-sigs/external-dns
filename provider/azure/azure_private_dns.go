@@ -448,9 +448,7 @@ func (p *AzurePrivateDNSProvider) newRecordSet(endpoint *endpoint.Endpoint) (pri
 				TTL: new(ttl),
 				TxtRecords: []*privatedns.TxtRecord{
 					{
-						Value: []*string{
-							&endpoint.Targets[0],
-						},
+						Value: splitTXTValue(endpoint.Targets[0]),
 					},
 				},
 			},
@@ -507,7 +505,7 @@ func extractAzurePrivateDNSTargets(recordSet *privatedns.RecordSet) []string {
 	if len(txtRecords) > 0 && (txtRecords)[0].Value != nil {
 		values := (txtRecords)[0].Value
 		if len(values) > 0 {
-			return []string{*(values)[0]}
+			return []string{joinTXTValue(values)}
 		}
 	}
 	return []string{}

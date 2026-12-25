@@ -470,7 +470,7 @@ func extractAzureTargets(recordSet *dns.RecordSet) []string {
 	if len(txtRecords) > 0 && (txtRecords)[0].Value != nil {
 		values := (txtRecords)[0].Value
 		if len(values) > 0 {
-			return []string{*(values)[0]}
+			return []string{joinTXTValue(values)}
 		}
 	}
 	return []string{}
@@ -617,9 +617,7 @@ func (p *AzureProvider) newRecordSet(endpoint *endpoint.Endpoint) (dns.RecordSet
 				TTL: new(ttl),
 				TxtRecords: []*dns.TxtRecord{
 					{
-						Value: []*string{
-							&endpoint.Targets[0],
-						},
+						Value: splitTXTValue(endpoint.Targets[0]),
 					},
 				},
 				Metadata: metadata,
