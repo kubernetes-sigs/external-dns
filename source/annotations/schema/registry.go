@@ -115,6 +115,7 @@ var defaultSpecs = []AnnotationSpec{
 			types.IstioGateway, types.IstioVirtualService,
 			types.KongTCPIngress,
 			types.OpenShiftRoute,
+			types.Pod,
 			types.Service,
 			types.SkipperRouteGroup,
 			types.TraefikProxy,

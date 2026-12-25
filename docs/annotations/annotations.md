@@ -18,7 +18,7 @@ The following table documents which sources support which annotations:
 | Kong         |            | Yes[^1]  |                   | Yes     |             | Yes     | Yes                 |
 | Node         | Yes        |          |                   | Yes     |             | Yes     |                     |
 | OpenShift    | Yes        | Yes[^1]  |                   | Yes     |             | Yes     | Yes                 |
-| Pod          |            | Yes      | Yes               | Yes     |             |         |                     |
+| Pod          |            | Yes      | Yes               | Yes     |             |         | Yes                 |
 | Service      | Yes        | Yes[^1]  | Yes[^1][^2]       | Yes[^3] |             | Yes     | Yes                 |
 | Skipper      | Yes        | Yes[^1]  |                   | Yes     |             | Yes     | Yes                 |
 | Traefik      |            | Yes[^1]  |                   | Yes[^6] | Yes         | Yes     | Yes                 |

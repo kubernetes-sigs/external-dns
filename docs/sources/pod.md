@@ -10,6 +10,27 @@ By default, the pod source will consider the pods that aren't running with host 
 
 By default, the pod source will look into the pod annotations to find the FQDN associated with a pod. You can also use the option `--pod-source-domain=example.org` to build the FQDN of the pods. The pod named "test-pod" will then be registered as "test-pod.example.org".
 
+## Routing policies
+
+The pod source reads the `set-identifier` and provider-specific annotations (for example `aws-weight`), so pods
+that publish the same hostname can each get their own record in a routing policy:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: edge-a
+  annotations:
+    external-dns.kubernetes.io/hostname: edge.example.org
+    external-dns.kubernetes.io/set-identifier: edge-a
+    external-dns.kubernetes.io/aws-weight: "100"
+spec:
+  hostNetwork: true
+```
+
+See [set-identifier](../annotations/annotations.md#external-dnskubernetesioset-identifier) and the
+[AWS routing policies](../tutorials/aws.md#routing-policies).
+
 ## Configuration for registering all pods with their associated PTR record
 
 A use case where combining these options can be pertinent is when you are running on-premise Kubernetes clusters without SNAT enabled for the pod network.
