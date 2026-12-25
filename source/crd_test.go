@@ -764,6 +764,71 @@ func TestCRDSourceNormalizesMXTargets(t *testing.T) {
 	}
 }
 
+func TestCRDSourceNormalizesAliasValue(t *testing.T) {
+	for _, ti := range []struct {
+		title string
+		alias string
+		want  string
+	}{
+		{"canonical true", "true", "true"},
+		{"title case true", "True", "true"},
+		{"upper case false", "FALSE", "false"},
+		{"lower case A", "a", "A"},
+		{"lower case AAAA", "aaaa", "AAAA"},
+		{"unknown value left alone", "yes", "yes"},
+	} {
+		t.Run(ti.title, func(t *testing.T) {
+			obj := &apiv1alpha1.DNSEndpoint{
+				Name:       "test",
+				Namespace:  "default",
+				Generation: 1,
+				Spec: apiv1alpha1.DNSEndpointSpec{Endpoints: []*endpoint.Endpoint{{
+					DNSName:          "example.org",
+					Targets:          endpoint.Targets{"lb.example.com"},
+					RecordType:       endpoint.RecordTypeCNAME,
+					RecordTTL:        180,
+					ProviderSpecific: endpoint.ProviderSpecific{{Name: endpoint.ProviderSpecificAlias, Value: ti.alias}},
+				}}},
+			}
+
+			fakeCache := newFakeCRDCache(t, nil, obj)
+			cs, err := newCrdSource(t.Context(), fakeCache, fakeCache.Client, nil, nil, nil)
+			require.NoError(t, err)
+
+			got, err := cs.Endpoints(t.Context())
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			value, ok := got[0].GetProviderSpecificProperty(endpoint.ProviderSpecificAlias)
+			require.True(t, ok)
+			require.Equal(t, ti.want, value)
+		})
+	}
+}
+
+// "True" used to be read as not-an-alias, so a hostname target on an A record was rejected.
+func TestCRDSourceAcceptsMixedCaseAliasOnARecord(t *testing.T) {
+	obj := &apiv1alpha1.DNSEndpoint{
+		Name:       "test",
+		Namespace:  "default",
+		Generation: 1,
+		Spec: apiv1alpha1.DNSEndpointSpec{Endpoints: []*endpoint.Endpoint{{
+			DNSName:          "example.org",
+			Targets:          endpoint.Targets{"lb.example.com"},
+			RecordType:       endpoint.RecordTypeA,
+			RecordTTL:        180,
+			ProviderSpecific: endpoint.ProviderSpecific{{Name: endpoint.ProviderSpecificAlias, Value: "True"}},
+		}}},
+	}
+
+	fakeCache := newFakeCRDCache(t, nil, obj)
+	cs, err := newCrdSource(t.Context(), fakeCache, fakeCache.Client, nil, nil, nil)
+	require.NoError(t, err)
+
+	got, err := cs.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+}
+
 func TestCRDSource_Endpoints_ObservedGenerationUpdateFailure(t *testing.T) {
 	hook := logtest.LogsUnderTestWithLogLevel(log.WarnLevel, t)
 
