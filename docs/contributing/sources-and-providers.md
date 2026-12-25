@@ -106,6 +106,12 @@ registered in the core k8s scheme (Services, Pods, Nodes, Ingresses, …) the fu
 Group/Version/Kind is set. For CRD-backed types (e.g. Istio Gateway) the Kind is
 derived from the Go struct name via reflection; Group and Version remain empty.
 
+An informer that only feeds lookups (such as the Node informer of the service
+and pod sources) can also drop the `Spec` and `Status` fields the source never
+reads: chain an `informers.MutatingTransformer` after `TransformerWithOptions`
+with `informers.ChainTransforms`, as `source/lookup_cache.go` does. Never do this
+for informers whose objects reach `--fqdn-template`, which may reference any field.
+
 #### Indexers
 
 Use `IndexerWithOptions[T]` when the source needs to look up objects by

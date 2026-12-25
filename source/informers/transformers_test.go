@@ -14,6 +14,7 @@ limitations under the License.
 package informers
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/cache"
 
 	"sigs.k8s.io/external-dns/source/annotations"
 )
@@ -457,5 +459,42 @@ func TestTransformerResolvesLegacyAnnotations(t *testing.T) {
 
 		assert.Equal(t, "60", result.Annotations[legacyTTL])
 		assert.NotContains(t, result.Annotations, annotations.TtlKey)
+	})
+}
+
+func TestMutatingTransformer(t *testing.T) {
+	transform := MutatingTransformer(func(pod *corev1.Pod) { pod.Spec = corev1.PodSpec{} })
+
+	pod := fakePod()
+	got, err := transform(pod)
+	require.NoError(t, err)
+	assert.Same(t, pod, got)
+	assert.Empty(t, pod.Spec.NodeName)
+
+	// Returning nil would discard the whole LIST batch (#6728).
+	svc := fakeService()
+	got, err = transform(svc)
+	require.NoError(t, err)
+	assert.Same(t, svc, got)
+}
+
+func TestChainTransforms(t *testing.T) {
+	t.Run("passes each result to the next transform in order", func(t *testing.T) {
+		appendName := func(name string) cache.TransformFunc {
+			return func(obj any) (any, error) { return obj.(string) + name, nil }
+		}
+		got, err := ChainTransforms(appendName("a"), appendName("b"))("")
+		require.NoError(t, err)
+		assert.Equal(t, "ab", got)
+	})
+
+	t.Run("stops at the first error", func(t *testing.T) {
+		called := false
+		_, err := ChainTransforms(
+			func(any) (any, error) { return nil, errors.New("boom") },
+			func(obj any) (any, error) { called = true; return obj, nil },
+		)(fakePod())
+		require.EqualError(t, err, "boom")
+		assert.False(t, called)
 	})
 }
