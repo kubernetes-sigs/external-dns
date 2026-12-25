@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -872,6 +873,42 @@ func TestDomainFilterDeserializeError(t *testing.T) {
 			require.EqualError(t, err, tt.expectedError)
 		})
 	}
+}
+
+func TestDomainFilterMarshalDoesNotMutate(t *testing.T) {
+	filter := NewDomainFilterWithExclusions(
+		[]string{"b.example.com", "a.example.com"},
+		[]string{"z.example.com", "y.example.com"},
+	)
+
+	assertSerializes(t, filter, map[string][]string{
+		"include": {"a.example.com", "b.example.com"},
+		"exclude": {"y.example.com", "z.example.com"},
+	})
+
+	assert.Equal(t, []string{"b.example.com", "a.example.com"}, filter.Filters, "marshaling must not reorder the filter")
+	assert.Equal(t, []string{"z.example.com", "y.example.com"}, filter.exclude, "marshaling must not reorder the exclusions")
+}
+
+func TestDomainFilterMarshalConcurrentMatch(t *testing.T) {
+	filter := NewDomainFilterWithExclusions(
+		[]string{"b.example.com", "a.example.com"},
+		[]string{"z.example.com", "y.example.com"},
+	)
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = json.Marshal(filter)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = filter.Match("a.example.com")
+		}()
+	}
+	wg.Wait()
 }
 
 func assertSerializes[T any](t *testing.T, domainFilter *DomainFilter, expectedSerialization map[string]T) {
