@@ -83,18 +83,21 @@ Create a IngressRoutes files with the following contents:
 [[% include 'traefik-proxy/ingress-route-public-private.yaml' %]]
 ```
 
-And the arguments for `external-dns` instances should looks like
+And the arguments for `external-dns` instances should look like
 
 ```yaml
 ---
 args:
   - --source=traefik-proxy
-  - --annotation-filter="kubernetes.io/ingress.class=traefik-public"
+  - --ingress-class=traefik-public
 ---
 args:
   - --source=traefik-proxy
-  - --annotation-filter="kubernetes.io/ingress.class=traefik-private"
+  - --ingress-class=traefik-private
 ```
+
+`--ingress-class` matches `spec.ingressClassName` on `IngressRoute`, `IngressRouteTCP` and `IngressRouteUDP` (Traefik 3.7+).
+Routes without that field fall back to the deprecated `kubernetes.io/ingress.class` annotation.
 
 ## Cleanup
 

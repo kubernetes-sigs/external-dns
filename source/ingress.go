@@ -80,15 +80,8 @@ func NewIngressSource(
 	ctx context.Context,
 	kubeClient kubernetes.Interface,
 	cfg *config.Config) (Source, error) {
-	// ensure that ingress class is only set in either the ingressClassNames or
-	// annotationFilter but not both
-	if cfg.IngressClassNames != nil && cfg.AnnotationFilter != nil && !cfg.AnnotationFilter.Empty() {
-		requirements, _ := cfg.AnnotationFilter.Requirements()
-		for _, requirement := range requirements {
-			if requirement.Key() == IngressClassAnnotationKey {
-				return nil, errors.New("--ingress-class is mutually exclusive with the kubernetes.io/ingress.class annotation filter")
-			}
-		}
+	if err := validateIngressClassFilter(cfg); err != nil {
+		return nil, err
 	}
 	// Use shared informers to listen for add/update/delete of ingresses in the specified namespaces.
 	// Set resync period to 0, to prevent processing when nothing has changed.
@@ -280,6 +273,20 @@ func targetsFromIngressStatus(status networkv1.IngressStatus) endpoint.Targets {
 	}
 
 	return targets
+}
+
+// validateIngressClassFilter ensures that ingress class is only set in either
+// the ingressClassNames or annotationFilter but not both.
+func validateIngressClassFilter(cfg *config.Config) error {
+	if cfg.IngressClassNames != nil && cfg.AnnotationFilter != nil && !cfg.AnnotationFilter.Empty() {
+		requirements, _ := cfg.AnnotationFilter.Requirements()
+		for _, requirement := range requirements {
+			if requirement.Key() == IngressClassAnnotationKey {
+				return errors.New("--ingress-class is mutually exclusive with the kubernetes.io/ingress.class annotation filter")
+			}
+		}
+	}
+	return nil
 }
 
 // filterByIngressClass filters a list of ingresses based on a required ingress
