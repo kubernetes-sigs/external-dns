@@ -347,17 +347,27 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 		Delete:    endpoint.FilterEndpointsByOwnerID(im.ownerID, changes.Delete),
 	}
 
-	for _, r := range filteredChanges.Create {
+	filteredChanges.Create = make([]*endpoint.Endpoint, 0, 2*len(changes.Create))
+	for _, r := range changes.Create {
 		if r.Labels == nil {
 			r.Labels = make(map[string]string)
 		}
 		r.Labels[endpoint.OwnerLabelKey] = im.ownerID
 
-		txts := im.generateTXTRecordWithFilter(r, im.existingTXTs.isAbsent)
+		txts, err := im.generateTXTRecord(r)
+		if err != nil {
+			// Without its ownership TXT record a created record could never be matched
+			// to this owner again, so it would be left behind once its source is gone.
+			log.Errorf("Skipping creation of %s %s: %v", r.RecordType, r.DNSName, err)
+			continue
+		}
+		filteredChanges.Create = append(filteredChanges.Create, r)
 		for _, txt := range txts {
 			im.txtOutsideZones(r.DNSName, txt.DNSName)
+			if im.existingTXTs.isAbsent(txt) {
+				filteredChanges.Create = append(filteredChanges.Create, txt)
+			}
 		}
-		filteredChanges.Create = append(filteredChanges.Create, txts...)
 
 		if im.cacheInterval > 0 {
 			im.addToCache(r)
@@ -384,7 +394,10 @@ func (im *TXTRegistry) ApplyChanges(ctx context.Context, changes *plan.Changes) 
 
 	// make sure TXT records are consistently updated as well
 	for _, r := range filteredChanges.UpdateNew {
-		filteredChanges.UpdateNew = append(filteredChanges.UpdateNew, im.generateTXTRecord(r)...)
+		// Records being updated were matched to their ownership TXT record in
+		// Records(), so its name cannot overflow here.
+		txts, _ := im.generateTXTRecord(r)
+		filteredChanges.UpdateNew = append(filteredChanges.UpdateNew, txts...)
 		// add new version of record to cache
 		if im.cacheInterval > 0 {
 			im.addToCache(r)
@@ -427,9 +440,19 @@ func (im *TXTRegistry) warnObsoleteAliasTXT(dnsName string) {
 		legacyName, dnsName, im.mapper.ToTXTName(dnsName, endpoint.RecordTypeA))
 }
 
-// generateTXTRecord generates the ownership TXT record of r.
-func (im *TXTRegistry) generateTXTRecord(r *endpoint.Endpoint) []*endpoint.Endpoint {
-	return im.generateTXTRecordWithFilter(r, func(_ *endpoint.Endpoint) bool { return true })
+// generateTXTRecord generates the ownership TXT record of r. It returns an
+// error when a label of the TXT record name is longer than 63 characters.
+func (im *TXTRegistry) generateTXTRecord(r *endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
+	name, ok := im.txtRecordName(r)
+	if !ok {
+		return nil, fmt.Errorf("a label of its ownership TXT record name %q is longer than 63 characters", name)
+	}
+
+	txtNew := endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, r.Labels.Serialize(true, im.txtEncryptEnabled, im.txtEncryptAESKey))
+	txtNew.WithSetIdentifier(r.SetIdentifier)
+	txtNew.Labels[endpoint.OwnedRecordLabelKey] = r.DNSName
+	txtNew.ProviderSpecific = r.ProviderSpecific
+	return []*endpoint.Endpoint{txtNew}, nil
 }
 
 // txtRecordName returns the name of r's ownership TXT record without rendering its value.
@@ -440,30 +463,13 @@ func (im *TXTRegistry) txtRecordName(r *endpoint.Endpoint) (string, bool) {
 	return name, endpoint.OverlongDNSLabel(name) == ""
 }
 
-func (im *TXTRegistry) generateTXTRecordWithFilter(r *endpoint.Endpoint, filter func(*endpoint.Endpoint) bool) []*endpoint.Endpoint {
-	endpoints := make([]*endpoint.Endpoint, 0)
-
-	name, ok := im.txtRecordName(r)
-	if !ok {
-		log.Errorf("Cannot create ownership TXT record for %s: a label of %q is longer than 63 characters", r.DNSName, name)
-		return endpoints
-	}
-
-	txtNew := endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, r.Labels.Serialize(true, im.txtEncryptEnabled, im.txtEncryptAESKey))
-	txtNew.WithSetIdentifier(r.SetIdentifier)
-	txtNew.Labels[endpoint.OwnedRecordLabelKey] = r.DNSName
-	txtNew.ProviderSpecific = r.ProviderSpecific
-	if filter(txtNew) {
-		endpoints = append(endpoints, txtNew)
-	}
-	return endpoints
-}
-
 // generateTXTRecordForRemoval builds the TXT records to delete alongside an endpoint, preferring
 // the value read from the provider over a regenerated one, as deletes match by value.
 // With gzip output, a regenerated one can differ between two Go standard library implementations.
 func (im *TXTRegistry) generateTXTRecordForRemoval(r *endpoint.Endpoint) []*endpoint.Endpoint {
-	txts := im.generateTXTRecord(r)
+	// Records being deleted were matched to their ownership TXT record in
+	// Records(), so its name cannot overflow here.
+	txts, _ := im.generateTXTRecord(r)
 	for _, txt := range txts {
 		stored, ok := im.existingTXTs.storedValue(txt)
 		if !ok {
