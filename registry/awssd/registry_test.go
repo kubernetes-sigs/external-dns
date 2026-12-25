@@ -25,6 +25,7 @@ import (
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/testutils"
+	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
 )
@@ -32,10 +33,14 @@ import (
 type inMemoryProvider struct {
 	provider.BaseProvider
 	endpoints      []*endpoint.Endpoint
+	recordsErr     error
 	onApplyChanges func(changes *plan.Changes)
 }
 
 func (p *inMemoryProvider) Records(_ context.Context) ([]*endpoint.Endpoint, error) {
+	if p.recordsErr != nil {
+		return nil, p.recordsErr
+	}
 	return p.endpoints, nil
 }
 
@@ -51,6 +56,16 @@ func newInMemoryProvider(endpoints []*endpoint.Endpoint, onApplyChanges func(cha
 	}
 }
 
+func TestAWSSDRegistry_New(t *testing.T) {
+	p := newInMemoryProvider(nil, nil)
+	r, err := New(&externaldns.Config{TXTOwnerID: "owner"}, p)
+	require.NoError(t, err)
+	require.NotNil(t, r)
+
+	_, err = New(&externaldns.Config{TXTOwnerID: ""}, p)
+	require.EqualError(t, err, "owner id cannot be empty")
+}
+
 func TestAWSSDRegistry_newRegistry(t *testing.T) {
 	p := newInMemoryProvider(nil, nil)
 	_, err := newRegistry(p, "")
@@ -58,6 +73,32 @@ func TestAWSSDRegistry_newRegistry(t *testing.T) {
 
 	_, err = newRegistry(p, "owner")
 	require.NoError(t, err)
+}
+
+func TestAWSSDRegistry_OwnerID(t *testing.T) {
+	r, err := newRegistry(newInMemoryProvider(nil, nil), "my-owner")
+	require.NoError(t, err)
+	assert.Equal(t, "my-owner", r.OwnerID())
+}
+
+func TestAWSSDRegistry_GetDomainFilter(t *testing.T) {
+	p := newInMemoryProvider(nil, nil)
+	r, err := newRegistry(p, "owner")
+	require.NoError(t, err)
+	assert.Equal(t, p.GetDomainFilter(), r.GetDomainFilter())
+}
+
+func TestAWSSDRegistry_AdjustEndpoints(t *testing.T) {
+	p := newInMemoryProvider(nil, nil)
+	r, err := newRegistry(p, "owner")
+	require.NoError(t, err)
+
+	eps := []*endpoint.Endpoint{
+		endpoint.NewEndpoint("example.com", endpoint.RecordTypeA, "1.2.3.4"),
+	}
+	got, err := r.AdjustEndpoints(eps)
+	require.NoError(t, err)
+	assert.Equal(t, eps, got)
 }
 
 func TestAWSSDRegistryTest_Records(t *testing.T) {
@@ -108,6 +149,17 @@ func TestAWSSDRegistryTest_Records(t *testing.T) {
 	assert.True(t, testutils.SameEndpoints(records, expectedRecords))
 }
 
+func TestAWSSDRegistry_Records_ProviderError(t *testing.T) {
+	p := newInMemoryProvider(nil, nil)
+	p.recordsErr = assert.AnError
+
+	r, err := newRegistry(p, "owner")
+	require.NoError(t, err)
+
+	_, err = r.Records(t.Context())
+	require.ErrorIs(t, err, assert.AnError)
+}
+
 func TestAWSSDRegistry_Records_ApplyChanges(t *testing.T) {
 	changes := &plan.Changes{
 		Create: []*endpoint.Endpoint{
@@ -155,6 +207,49 @@ func TestAWSSDRegistry_Records_ApplyChanges(t *testing.T) {
 		}
 		assert.True(t, testutils.SamePlanChanges(mGot, mExpected))
 	})
+	r, err := newRegistry(p, "owner")
+	require.NoError(t, err)
+
+	err = r.ApplyChanges(t.Context(), changes)
+	require.NoError(t, err)
+}
+
+func TestAWSSDRegistry_ApplyChanges_FiltersForeignOwnerAndNilLabels(t *testing.T) {
+	createEp := &endpoint.Endpoint{
+		DNSName:    "new-record.test-zone.example.org",
+		Targets:    endpoint.Targets{"1.2.3.4"},
+		RecordType: endpoint.RecordTypeA,
+	}
+	changes := &plan.Changes{
+		Create: []*endpoint.Endpoint{createEp},
+		Delete: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("owned.test-zone.example.org", endpoint.RecordTypeA, "1.2.3.4").
+				WithLabel(endpoint.OwnerLabelKey, "owner"),
+			endpoint.NewEndpoint("foreign.test-zone.example.org", endpoint.RecordTypeA, "1.2.3.4").
+				WithLabel(endpoint.OwnerLabelKey, "someone-else"),
+		},
+		UpdateNew: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("foreign-update.test-zone.example.org", endpoint.RecordTypeA, "1.2.3.5").
+				WithLabel(endpoint.OwnerLabelKey, "someone-else"),
+		},
+		UpdateOld: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("foreign-update.test-zone.example.org", endpoint.RecordTypeA, "1.2.3.4").
+				WithLabel(endpoint.OwnerLabelKey, "someone-else"),
+		},
+	}
+
+	p := newInMemoryProvider(nil, func(got *plan.Changes) {
+		require.Len(t, got.Create, 1)
+		require.NotNil(t, got.Create[0].Labels)
+		assert.Equal(t, "owner", got.Create[0].Labels[endpoint.OwnerLabelKey])
+		assert.Equal(t, "heritage=external-dns,external-dns/owner=owner", got.Create[0].Labels[endpoint.AWSSDDescriptionLabel])
+
+		require.Len(t, got.Delete, 1)
+		assert.Equal(t, "owned.test-zone.example.org", got.Delete[0].DNSName)
+		assert.Empty(t, got.UpdateNew)
+		assert.Empty(t, got.UpdateOld)
+	})
+
 	r, err := newRegistry(p, "owner")
 	require.NoError(t, err)
 
