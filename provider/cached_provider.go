@@ -30,9 +30,11 @@ import (
 
 type CachedProvider struct {
 	Provider
-	RefreshDelay time.Duration
-	lastRead     time.Time
-	cache        []*endpoint.Endpoint
+	RefreshDelay     time.Duration
+	lastRead         time.Time
+	cache            []*endpoint.Endpoint
+	domainFilter     endpoint.DomainFilterInterface
+	domainFilterRead time.Time
 }
 
 var (
@@ -83,6 +85,16 @@ func (c *CachedProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, err
 		cachedRecordsCallsTotal.CounterVec.WithLabelValues("true").Inc()
 	}
 	return c.cache, nil
+}
+
+// GetDomainFilter returns the provider's domain filter, refreshed at most once per RefreshDelay.
+// Unlike the records cache, ApplyChanges does not reset it: record changes do not change the zones.
+func (c *CachedProvider) GetDomainFilter() endpoint.DomainFilterInterface {
+	if c.domainFilter == nil || time.Now().After(c.domainFilterRead.Add(c.RefreshDelay)) {
+		c.domainFilter = c.Provider.GetDomainFilter()
+		c.domainFilterRead = time.Now()
+	}
+	return c.domainFilter
 }
 
 func (c *CachedProvider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {

@@ -18,6 +18,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -164,6 +165,47 @@ func TestCachedProviderUsesCacheWhileValid(t *testing.T) {
 		require.NotNil(t, endpoints[0])
 		assert.Equal(t, "new.domain.fqdn", endpoints[0].DNSName)
 	})
+}
+
+func TestCachedProviderCachesDomainFilter(t *testing.T) {
+	testProvider := newTestProviderFunc(t)
+	calls := 0
+	testProvider.getDomainFilter = func() endpoint.DomainFilterInterface {
+		calls++
+		return endpoint.NewDomainFilter([]string{fmt.Sprintf("zone%d.example.com", calls)})
+	}
+	provider := NewCachedProvider(testProvider, 30*time.Second)
+
+	first := provider.GetDomainFilter()
+	assert.Equal(t, first, provider.GetDomainFilter())
+	assert.Equal(t, 1, calls)
+	assert.True(t, first.Match("zone1.example.com"))
+
+	provider.domainFilterRead = time.Now().Add(-time.Minute)
+	refreshed := provider.GetDomainFilter()
+	assert.Equal(t, 2, calls)
+	assert.True(t, refreshed.Match("zone2.example.com"))
+}
+
+func TestCachedProviderKeepsDomainFilterOnApplyChanges(t *testing.T) {
+	testProvider := newTestProviderFunc(t)
+	calls := 0
+	testProvider.getDomainFilter = func() endpoint.DomainFilterInterface {
+		calls++
+		return endpoint.NewDomainFilter([]string{"example.com"})
+	}
+	testProvider.applyChanges = func(_ context.Context, _ *plan.Changes) error {
+		return nil
+	}
+	provider := NewCachedProvider(testProvider, 30*time.Second)
+	provider.GetDomainFilter()
+
+	require.NoError(t, provider.ApplyChanges(t.Context(), &plan.Changes{
+		Create: []*endpoint.Endpoint{{DNSName: "a.example.com", RecordType: endpoint.RecordTypeA}},
+	}))
+
+	provider.GetDomainFilter()
+	assert.Equal(t, 1, calls)
 }
 
 func TestCachedProviderForcesCacheRefreshOnUpdate(t *testing.T) {
