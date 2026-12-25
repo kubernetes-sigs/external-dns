@@ -204,11 +204,11 @@ func testTXTRegistryRecordsPrefixed(t *testing.T) {
 		Create: []*endpoint.Endpoint{
 			newEndpointWithOwnerAndLabels("foo.test-zone.example.org", "foo.loadbalancer.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"foo": "somefoo"}),
 			newEndpointWithOwnerAndLabels("bar.test-zone.example.org", "my-domain.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"bar": "somebar"}),
-			newEndpointWithOwner("txt.bar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("txt.cname-bar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("txt.bar.test-zone.example.org", "baz.test-zone.example.org", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("qux.test-zone.example.org", "random", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwnerAndLabels("tar.test-zone.example.org", "tar.loadbalancer.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"tar": "sometar"}),
-			newEndpointWithOwner("TxT.tar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""), // case-insensitive TXT prefix
+			newEndpointWithOwner("TxT.cname-tar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""), // case-insensitive TXT prefix
 			newEndpointWithOwner("foobar.test-zone.example.org", "foobar.loadbalancer.com", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("foobar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("multiple.test-zone.example.org", "lb1.loadbalancer.com", endpoint.RecordTypeCNAME, "").WithSetIdentifier("test-set-1"),
@@ -216,9 +216,9 @@ func testTXTRegistryRecordsPrefixed(t *testing.T) {
 			newEndpointWithOwner("multiple.test-zone.example.org", "lb2.loadbalancer.com", endpoint.RecordTypeCNAME, "").WithSetIdentifier("test-set-2"),
 			newEndpointWithOwner("multiple.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, "").WithSetIdentifier("test-set-2"),
 			newEndpointWithOwner("*.wildcard.test-zone.example.org", "foo.loadbalancer.com", endpoint.RecordTypeCNAME, ""),
-			newEndpointWithOwner("txt.wc.wildcard.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("txt.cname-wc.wildcard.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "1.1.1.1", endpoint.RecordTypeA, ""),
-			newEndpointWithOwner("txt.dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("txt.a-dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "2001:DB8::1", endpoint.RecordTypeAAAA, ""),
 			newEndpointWithOwner("txt.aaaa-dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("mail.test-zone.example.org", "10 onemail.example.com", endpoint.RecordTypeMX, ""),
@@ -229,9 +229,9 @@ func testTXTRegistryRecordsPrefixed(t *testing.T) {
 				endpoint.RecordTypeSRV,
 				"",
 			),
-			newEndpointWithOwner("txt._sip._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("txt.srv-_sip._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("sip1.test-zone.example.org", `10 "U" "SIP+DTU" "" _sip._udp.sip1.test-zone.example.org.`, endpoint.RecordTypeNAPTR, ""),
-			newEndpointWithOwner("txt.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("txt.naptr-sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 		},
 	})
 	require.NoError(t, err)
@@ -379,11 +379,11 @@ func testTXTRegistryRecordsSuffixed(t *testing.T) {
 		Create: []*endpoint.Endpoint{
 			newEndpointWithOwnerAndLabels("foo.test-zone.example.org", "foo.loadbalancer.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"foo": "somefoo"}),
 			newEndpointWithOwnerAndLabels("bar.test-zone.example.org", "my-domain.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"bar": "somebar"}),
-			newEndpointWithOwner("bar-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("cname-bar-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("bar-txt.test-zone.example.org", "baz.test-zone.example.org", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("qux.test-zone.example.org", "random", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwnerAndLabels("tar.test-zone.example.org", "tar.loadbalancer.com", endpoint.RecordTypeCNAME, "", endpoint.Labels{"tar": "sometar"}),
-			newEndpointWithOwner("tar-TxT.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""), // case-insensitive TXT prefix
+			newEndpointWithOwner("cname-tar-TxT.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""), // case-insensitive TXT suffix
 			newEndpointWithOwner("foobar.test-zone.example.org", "foobar.loadbalancer.com", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("foobar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("multiple.test-zone.example.org", "lb1.loadbalancer.com", endpoint.RecordTypeCNAME, "").WithSetIdentifier("test-set-1"),
@@ -391,7 +391,7 @@ func testTXTRegistryRecordsSuffixed(t *testing.T) {
 			newEndpointWithOwner("multiple.test-zone.example.org", "lb2.loadbalancer.com", endpoint.RecordTypeCNAME, "").WithSetIdentifier("test-set-2"),
 			newEndpointWithOwner("multiple.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, "").WithSetIdentifier("test-set-2"),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "1.1.1.1", endpoint.RecordTypeA, ""),
-			newEndpointWithOwner("dualstack-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("a-dualstack-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "2001:DB8::1", endpoint.RecordTypeAAAA, ""),
 			newEndpointWithOwner("aaaa-dualstack-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("mail.test-zone.example.org", "10 onemail.example.com", endpoint.RecordTypeMX, ""),
@@ -402,9 +402,9 @@ func testTXTRegistryRecordsSuffixed(t *testing.T) {
 				endpoint.RecordTypeSRV,
 				"",
 			),
-			newEndpointWithOwner("_sip-txt._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("srv-_sip-txt._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("sip1.test-zone.example.org", `10 "U" "SIP+DTU" "" _sip._udp.sip1.test-zone.example.org.`, endpoint.RecordTypeNAPTR, ""),
-			newEndpointWithOwner("sip1-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("naptr-sip1-txt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 		},
 	})
 	require.NoError(t, err)
@@ -546,15 +546,15 @@ func testTXTRegistryRecordsNoPrefix(t *testing.T) {
 			newEndpointWithOwner("bar.test-zone.example.org", "my-domain.com", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("alias.test-zone.example.org", "my-domain.com", endpoint.RecordTypeA, "").WithAliasProperty(endpoint.AliasTrue),
 			newEndpointWithOwner("cname-alias.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
-			newEndpointWithOwner("txt.bar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/my-ingress\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("cname-txt.bar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner,external-dns/resource=ingress/default/my-ingress\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("txt.bar.test-zone.example.org", "baz.test-zone.example.org", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("qux.test-zone.example.org", "random", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("tar.test-zone.example.org", "tar.loadbalancer.com", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("txt.tar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("foobar.test-zone.example.org", "foobar.loadbalancer.com", endpoint.RecordTypeCNAME, ""),
-			newEndpointWithOwner("foobar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("cname-foobar.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "1.1.1.1", endpoint.RecordTypeA, ""),
-			newEndpointWithOwner("dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("a-dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("dualstack.test-zone.example.org", "2001:DB8::1", endpoint.RecordTypeAAAA, ""),
 			newEndpointWithOwner("aaaa-dualstack.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner-2\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("mail.test-zone.example.org", "10 onemail.example.com", endpoint.RecordTypeMX, ""),
@@ -565,9 +565,9 @@ func testTXTRegistryRecordsNoPrefix(t *testing.T) {
 				endpoint.RecordTypeSRV,
 				"",
 			),
-			newEndpointWithOwner("_sip._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("srv-_sip._udp.sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("sip1.test-zone.example.org", `10 "U" "SIP+DTU" "" _sip._udp.sip1.test-zone.example.org.`, endpoint.RecordTypeNAPTR, ""),
-			newEndpointWithOwner("sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("naptr-sip1.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 		},
 	})
 	require.NoError(t, err)
@@ -740,7 +740,7 @@ func testTXTRegistryRecordsSuffixedTemplated(t *testing.T) {
 			newEndpointWithOwner("bar.test-zone.example.org", "8.8.8.8", endpoint.RecordTypeCNAME, ""),
 			newEndpointWithOwner("bartxtcname.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 			newEndpointWithOwner("mail.test-zone.example.org", "10 onemail.example.com", endpoint.RecordTypeMX, ""),
-			newEndpointWithOwner("mailtxt.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+			newEndpointWithOwner("mailtxtmx.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 		},
 	})
 	require.NoError(t, err)
@@ -1164,30 +1164,11 @@ func testTXTRegistryMissingRecordsNoPrefix(t *testing.T) {
 			DNSName:    "oldformat.test-zone.example.org",
 			Targets:    endpoint.Targets{"foo.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeCNAME,
-			Labels: map[string]string{
-				// owner was added from the TXT record's target
-				endpoint.OwnerLabelKey: "owner",
-			},
-			ProviderSpecific: []endpoint.ProviderSpecificProperty{
-				{
-					Name:  "txt/force-update",
-					Value: "true",
-				},
-			},
 		},
 		{
 			DNSName:    "oldformat2.test-zone.example.org",
 			Targets:    endpoint.Targets{"bar.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeA,
-			Labels: map[string]string{
-				endpoint.OwnerLabelKey: "owner",
-			},
-			ProviderSpecific: []endpoint.ProviderSpecificProperty{
-				{
-					Name:  "txt/force-update",
-					Value: "true",
-				},
-			},
 		},
 		{
 			DNSName:    "newformat.test-zone.example.org",
@@ -1211,10 +1192,6 @@ func testTXTRegistryMissingRecordsNoPrefix(t *testing.T) {
 			DNSName:    "oldformat-otherowner.test-zone.example.org",
 			Targets:    endpoint.Targets{"bar.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeA,
-			Labels: map[string]string{
-				// Records() retrieves all the records of the zone, no matter the owner
-				endpoint.OwnerLabelKey: "otherowner",
-			},
 		},
 		{
 			DNSName:    "unmanaged1.test-zone.example.org",
@@ -1230,9 +1207,6 @@ func testTXTRegistryMissingRecordsNoPrefix(t *testing.T) {
 			DNSName:    "this-is-a-63-characters-long-label-that-we-do-expect-will-work.test-zone.example.org",
 			Targets:    endpoint.Targets{"foo.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeCNAME,
-			Labels: map[string]string{
-				endpoint.OwnerLabelKey: "owner",
-			},
 		},
 	}
 
@@ -1271,44 +1245,16 @@ func testTXTRegistryMissingRecordsWithPrefix(t *testing.T) {
 			DNSName:    "oldformat.test-zone.example.org",
 			Targets:    endpoint.Targets{"foo.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeCNAME,
-			Labels: map[string]string{
-				// owner was added from the TXT record's target
-				endpoint.OwnerLabelKey: "owner",
-			},
-			ProviderSpecific: []endpoint.ProviderSpecificProperty{
-				{
-					Name:  "txt/force-update",
-					Value: "true",
-				},
-			},
 		},
 		{
 			DNSName:    "oldformat2.test-zone.example.org",
 			Targets:    endpoint.Targets{"bar.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeA,
-			Labels: map[string]string{
-				endpoint.OwnerLabelKey: "owner",
-			},
-			ProviderSpecific: []endpoint.ProviderSpecificProperty{
-				{
-					Name:  "txt/force-update",
-					Value: "true",
-				},
-			},
 		},
 		{
 			DNSName:    "oldformat3.test-zone.example.org",
 			Targets:    endpoint.Targets{"random"},
 			RecordType: endpoint.RecordTypeTXT,
-			Labels: map[string]string{
-				endpoint.OwnerLabelKey: "owner",
-			},
-			ProviderSpecific: []endpoint.ProviderSpecificProperty{
-				{
-					Name:  "txt/force-update",
-					Value: "true",
-				},
-			},
 		},
 		{
 			DNSName:    "newformat.test-zone.example.org",
@@ -1331,10 +1277,6 @@ func testTXTRegistryMissingRecordsWithPrefix(t *testing.T) {
 			DNSName:    "oldformat-otherowner.test-zone.example.org",
 			Targets:    endpoint.Targets{"bar.loadbalancer.com"},
 			RecordType: endpoint.RecordTypeA,
-			Labels: map[string]string{
-				// All the records of the zone are retrieved, no matter the owner
-				endpoint.OwnerLabelKey: "otherowner",
-			},
 		},
 		{
 			DNSName:    "unmanaged1.test-zone.example.org",
@@ -1752,11 +1694,12 @@ func TestRecordsSkipsForceUpdateForTXTOutsideZones(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := inmemory.NewInMemoryProvider()
 			require.NoError(t, p.CreateZone(testZone))
-			// Legacy-format TXT at the record name: ownership resolves, the new-format TXT is missing.
+			// A typed cname- marker can be visible in another zone even if the a- marker is outside the domain filter.
+			require.NoError(t, p.CreateZone("cname-"+testZone))
 			require.NoError(t, p.ApplyChanges(t.Context(), &plan.Changes{
 				Create: []*endpoint.Endpoint{
-					newEndpointWithOwner(tc.dns, "1.2.3.4", endpoint.RecordTypeA, ""),
-					newEndpointWithOwner(tc.dns, "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
+					newEndpointWithOwner(tc.dns, "lb.example.net", endpoint.RecordTypeA, "").WithAliasProperty(endpoint.AliasTrue),
+					newEndpointWithOwner("cname-"+tc.dns, "\"heritage=external-dns,external-dns/owner=owner\"", endpoint.RecordTypeTXT, ""),
 				},
 			}))
 			r, err := newRegistry(zoneFilterProvider{p}, "", "", "owner", 0, "", []string{endpoint.RecordTypeA}, nil, false, nil, "")
@@ -2532,10 +2475,10 @@ func TestTXTRegistryRecordsForceUpdateOnMigrationWithEncryption(t *testing.T) {
 	owner := endpoint.Labels{endpoint.OwnerLabelKey: "owner"}.Serialize(true, true, aesKey)
 
 	aRecord := func(setID string) *endpoint.Endpoint {
-		return newEndpointWithOwner(dnsName, "192.0.2.1", endpoint.RecordTypeA, "owner").WithSetIdentifier(setID)
+		return newEndpointWithOwner(dnsName, "192.0.2.1", endpoint.RecordTypeA, "").WithSetIdentifier(setID)
 	}
-	aliasRecord := func() *endpoint.Endpoint {
-		return newEndpointWithOwner(dnsName, "lb.example.com", endpoint.RecordTypeA, "owner").WithAliasProperty(endpoint.AliasTrue)
+	aliasRecord := func(setID string) *endpoint.Endpoint {
+		return newEndpointWithOwner(dnsName, "lb.example.com", endpoint.RecordTypeA, "").WithSetIdentifier(setID).WithAliasProperty(endpoint.AliasTrue)
 	}
 	txt := func(name, setID string) *endpoint.Endpoint {
 		return newTXTEndpointWithOwnedRecord(name, owner, dnsName).WithSetIdentifier(setID)
@@ -2548,32 +2491,27 @@ func TestTXTRegistryRecordsForceUpdateOnMigrationWithEncryption(t *testing.T) {
 		wantForce map[string]bool
 	}{
 		{
-			name:      "legacy TXT only: force-update to create the current one",
-			seed:      []*endpoint.Endpoint{aRecord(""), txt(dnsName, "")},
-			wantForce: map[string]bool{"": true},
-		},
-		{
 			name:      "current TXT present: no churn",
-			seed:      []*endpoint.Endpoint{aRecord(""), txt(dnsName, ""), txt("a-"+dnsName, "")},
+			seed:      []*endpoint.Endpoint{aRecord(""), txt("a-"+dnsName, "")},
 			wantForce: map[string]bool{"": false},
 		},
 		{
 			name: "routed records: current TXT of one set does not cover the other",
 			seed: []*endpoint.Endpoint{
-				aRecord("set-1"), aRecord("set-2"),
-				txt(dnsName, "set-1"), txt(dnsName, "set-2"),
+				aliasRecord("set-1"), aliasRecord("set-2"),
 				txt("a-"+dnsName, "set-1"),
+				txt("cname-"+dnsName, "set-2"),
 			},
 			wantForce: map[string]bool{"set-1": false, "set-2": true},
 		},
 		{
 			name:      "A alias with legacy cname- TXT only: force-update to create the a- one",
-			seed:      []*endpoint.Endpoint{aliasRecord(), txt("cname-"+dnsName, "")},
+			seed:      []*endpoint.Endpoint{aliasRecord(""), txt("cname-"+dnsName, "")},
 			wantForce: map[string]bool{"": true},
 		},
 		{
 			name:      "A alias with a- TXT present: no churn",
-			seed:      []*endpoint.Endpoint{aliasRecord(), txt("cname-"+dnsName, ""), txt("a-"+dnsName, "")},
+			seed:      []*endpoint.Endpoint{aliasRecord(""), txt("cname-"+dnsName, ""), txt("a-"+dnsName, "")},
 			wantForce: map[string]bool{"": false},
 		},
 	} {
