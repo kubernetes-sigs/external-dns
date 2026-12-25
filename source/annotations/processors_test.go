@@ -243,8 +243,9 @@ func TestGetAliasFromAnnotations(t *testing.T) {
 			expectedAlias: endpoint.AliasAAAA,
 		},
 		{
-			name:        "alias annotation exists and is false",
-			annotations: map[string]string{AliasKey: "false"},
+			name:          "alias annotation exists and is false",
+			annotations:   map[string]string{AliasKey: "false"},
+			expectedAlias: endpoint.AliasFalse,
 		},
 		{
 			name:        "alias annotation has unknown value",

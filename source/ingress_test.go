@@ -1130,6 +1130,9 @@ func testIngressEndpoints(t *testing.T) {
 					DNSName:    "example.org",
 					Targets:    endpoint.Targets{"ingress-target.com"},
 					RecordType: endpoint.RecordTypeCNAME,
+					ProviderSpecific: endpoint.ProviderSpecific{{
+						Name: endpoint.ProviderSpecificAlias, Value: "false",
+					}},
 				},
 			},
 		},
