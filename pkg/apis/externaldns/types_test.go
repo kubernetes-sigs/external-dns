@@ -38,6 +38,7 @@ var (
 		KubeConfig:                             "",
 		RequestTimeout:                         time.Second * 30,
 		KubeAPIRequestTimeout:                  time.Second * 30,
+		KubeAPICacheSyncTimeout:                time.Second * 60,
 		KubeAPIQPS:                             int(rest.DefaultQPS),
 		KubeAPIBurst:                           rest.DefaultBurst,
 		GlooNamespaces:                         []string{"gloo-system"},
@@ -144,6 +145,7 @@ var (
 		KubeConfig:                             "/some/path",
 		RequestTimeout:                         time.Second * 77,
 		KubeAPIRequestTimeout:                  time.Second * 77,
+		KubeAPICacheSyncTimeout:                time.Second * 60,
 		KubeAPIQPS:                             int(rest.DefaultQPS),
 		KubeAPIBurst:                           rest.DefaultBurst,
 		GlooNamespaces:                         []string{"gloo-not-system", "gloo-second-system"},
@@ -1063,6 +1065,29 @@ func TestParseFlagsKubeAPIRateLimitDefaults(t *testing.T) {
 
 	assert.Equal(t, int(rest.DefaultQPS), cfg.KubeAPIQPS)
 	assert.Equal(t, rest.DefaultBurst, cfg.KubeAPIBurst)
+}
+
+func TestParseFlagsKubeAPICacheSyncTimeout(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg := NewConfig()
+		require.NoError(t, cfg.ParseFlags([]string{
+			"--provider=aws",
+			"--source=service",
+		}))
+
+		assert.Equal(t, 60*time.Second, cfg.KubeAPICacheSyncTimeout)
+	})
+
+	t.Run("custom duration", func(t *testing.T) {
+		cfg := NewConfig()
+		require.NoError(t, cfg.ParseFlags([]string{
+			"--provider=aws",
+			"--source=service",
+			"--kube-api-cache-sync-timeout=2m30s",
+		}))
+
+		assert.Equal(t, 150*time.Second, cfg.KubeAPICacheSyncTimeout)
+	})
 }
 
 // Kingpin validates enum values at parse time

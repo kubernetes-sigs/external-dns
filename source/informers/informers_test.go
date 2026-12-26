@@ -17,8 +17,10 @@ limitations under the License.
 package informers
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,58 +29,86 @@ import (
 
 type mockInformerFactory struct {
 	syncResults map[reflect.Type]bool
+	waitForStop bool
 }
 
 type mockDynamicInformerFactory struct {
 	syncResults map[schema.GroupVersionResource]bool
+	waitForStop bool
 }
 
-func (m *mockInformerFactory) WaitForCacheSync(_ <-chan struct{}) map[reflect.Type]bool {
+func (m *mockInformerFactory) WaitForCacheSync(stopCh <-chan struct{}) map[reflect.Type]bool {
+	if m.waitForStop {
+		<-stopCh
+	}
 	return m.syncResults
 }
 
-func (m *mockDynamicInformerFactory) WaitForCacheSync(_ <-chan struct{}) map[schema.GroupVersionResource]bool {
+func (m *mockDynamicInformerFactory) WaitForCacheSync(stopCh <-chan struct{}) map[schema.GroupVersionResource]bool {
+	if m.waitForStop {
+		<-stopCh
+	}
 	return m.syncResults
 }
 
 func TestWaitForCacheSync(t *testing.T) {
 	tests := []struct {
 		name        string
+		timeout     time.Duration
+		waitForStop bool
 		syncResults map[reflect.Type]bool
-		expectError bool
-		errorMsg    string
+		wantErr     string
+		wantTimeout bool
 	}{
 		{
 			name:        "all caches synced",
+			timeout:     DefaultCacheSyncTimeout,
 			syncResults: map[reflect.Type]bool{reflect.TypeFor[string](): true},
 		},
 		{
 			name:        "some caches not synced",
+			timeout:     DefaultCacheSyncTimeout,
 			syncResults: map[reflect.Type]bool{reflect.TypeFor[string](): false},
-			expectError: true,
-			errorMsg:    "failed to sync string with timeout 1m0s",
+			wantErr:     "failed to sync string",
 		},
 		{
-			name:        "context timeout",
+			name:        "custom timeout expires",
+			timeout:     20 * time.Millisecond,
+			waitForStop: true,
 			syncResults: map[reflect.Type]bool{reflect.TypeFor[string](): false},
-			expectError: true,
-			errorMsg:    "failed to sync string with timeout 1m0s",
+			wantErr:     "failed to sync string after 20ms",
+			wantTimeout: true,
+		},
+		{
+			name:        "zero timeout rejected",
+			timeout:     0,
+			syncResults: map[reflect.Type]bool{reflect.TypeFor[string](): true},
+			wantErr:     "cache sync timeout must be greater than 0, got 0s",
+		},
+		{
+			name:        "negative timeout rejected",
+			timeout:     -5 * time.Second,
+			syncResults: map[reflect.Type]bool{reflect.TypeFor[string](): true},
+			wantErr:     "cache sync timeout must be greater than 0, got -5s",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			factory := &mockInformerFactory{syncResults: tt.syncResults}
-			err := WaitForCacheSync(ctx, factory)
-
-			if tt.expectError {
-				require.Error(t, err)
-				assert.Errorf(t, err, tt.errorMsg)
-			} else {
-				require.NoError(t, err)
+			factory := &mockInformerFactory{
+				syncResults: tt.syncResults,
+				waitForStop: tt.waitForStop,
 			}
+			err := WaitForCacheSync(t.Context(), factory, tt.timeout)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				if tt.wantTimeout {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+				}
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }
@@ -86,41 +116,65 @@ func TestWaitForCacheSync(t *testing.T) {
 func TestWaitForDynamicCacheSync(t *testing.T) {
 	tests := []struct {
 		name        string
+		timeout     time.Duration
+		waitForStop bool
 		syncResults map[schema.GroupVersionResource]bool
-		expectError bool
-		errorMsg    string
+		wantErr     string
+		wantTimeout bool
 	}{
 		{
 			name:        "all caches synced",
+			timeout:     DefaultCacheSyncTimeout,
 			syncResults: map[schema.GroupVersionResource]bool{{}: true},
 		},
 		{
 			name:        "some caches not synced",
+			timeout:     DefaultCacheSyncTimeout,
 			syncResults: map[schema.GroupVersionResource]bool{{}: false},
-			expectError: true,
-			errorMsg:    "failed to sync string with timeout 1m0s",
+			wantErr:     "failed to sync",
 		},
 		{
-			name:        "context timeout",
+			name:        "custom timeout expires",
+			timeout:     20 * time.Millisecond,
+			waitForStop: true,
 			syncResults: map[schema.GroupVersionResource]bool{{}: false},
-			expectError: true,
-			errorMsg:    "failed to sync string with timeout 1m0s",
+			wantErr:     "after 20ms",
+			wantTimeout: true,
+		},
+		{
+			name:        "zero timeout rejected",
+			timeout:     0,
+			syncResults: map[schema.GroupVersionResource]bool{{}: true},
+			wantErr:     "cache sync timeout must be greater than 0, got 0s",
+		},
+		{
+			name:        "negative timeout rejected",
+			timeout:     -time.Second,
+			syncResults: map[schema.GroupVersionResource]bool{{}: true},
+			wantErr:     "cache sync timeout must be greater than 0, got -1s",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			factory := &mockDynamicInformerFactory{syncResults: tt.syncResults}
-			err := WaitForDynamicCacheSync(ctx, factory)
-
-			if tt.expectError {
-				require.Error(t, err)
-				assert.Errorf(t, err, tt.errorMsg)
-			} else {
-				require.NoError(t, err)
+			factory := &mockDynamicInformerFactory{
+				syncResults: tt.syncResults,
+				waitForStop: tt.waitForStop,
 			}
+			err := WaitForDynamicCacheSync(t.Context(), factory, tt.timeout)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				if tt.wantTimeout {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+				}
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
+}
+
+func TestDefaultCacheSyncTimeout(t *testing.T) {
+	assert.Equal(t, 60*time.Second, DefaultCacheSyncTimeout)
 }

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
@@ -271,7 +272,7 @@ func newGatewayRouteSource(
 	))
 	informers.MustAddIndexers(nsInformer.Informer(), informers.IndexerWithOptions[*corev1.Namespace]())
 
-	if err := startAndSyncInformers(ctx, gwInformerFactory, lsInformerFactory, rtInformerFactory, kubeInformerFactory); err != nil {
+	if err := startAndSyncInformers(ctx, gwInformerFactory, lsInformerFactory, rtInformerFactory, kubeInformerFactory, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
 
@@ -314,7 +315,7 @@ func newListenerSetInformer(client gateway.Interface, gwInformerFactory gwinform
 	return lsInformer, lsInformerFactory
 }
 
-func startAndSyncInformers(ctx context.Context, gwInformerFactory, lsInformerFactory, rtInformerFactory gwinformers.SharedInformerFactory, kubeInformerFactory kubeinformers.SharedInformerFactory) error {
+func startAndSyncInformers(ctx context.Context, gwInformerFactory, lsInformerFactory, rtInformerFactory gwinformers.SharedInformerFactory, kubeInformerFactory kubeinformers.SharedInformerFactory, timeout time.Duration) error {
 	gwInformerFactory.Start(ctx.Done())
 	if lsInformerFactory != gwInformerFactory {
 		lsInformerFactory.Start(ctx.Done())
@@ -323,18 +324,18 @@ func startAndSyncInformers(ctx context.Context, gwInformerFactory, lsInformerFac
 	if rtInformerFactory != gwInformerFactory {
 		rtInformerFactory.Start(ctx.Done())
 	}
-	if err := informers.WaitForCacheSync(ctx, gwInformerFactory); err != nil {
+	if err := informers.WaitForCacheSync(ctx, gwInformerFactory, timeout); err != nil {
 		return err
 	}
 	if lsInformerFactory != gwInformerFactory {
-		if err := informers.WaitForCacheSync(ctx, lsInformerFactory); err != nil {
+		if err := informers.WaitForCacheSync(ctx, lsInformerFactory, timeout); err != nil {
 			return err
 		}
 	}
-	if err := informers.WaitForCacheSync(ctx, rtInformerFactory); err != nil {
+	if err := informers.WaitForCacheSync(ctx, rtInformerFactory, timeout); err != nil {
 		return err
 	}
-	if err := informers.WaitForCacheSync(ctx, kubeInformerFactory); err != nil {
+	if err := informers.WaitForCacheSync(ctx, kubeInformerFactory, timeout); err != nil {
 		return err
 	}
 	return nil

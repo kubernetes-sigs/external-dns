@@ -180,6 +180,7 @@ func newValidConfig(t *testing.T) *externaldns.Config {
 	cfg.Policy = "sync"
 	cfg.KubeAPIQPS = int(rest.DefaultQPS)
 	cfg.KubeAPIBurst = rest.DefaultBurst
+	cfg.KubeAPICacheSyncTimeout = 60 * time.Second
 
 	require.NoError(t, ValidateConfig(cfg))
 
@@ -259,6 +260,7 @@ func TestValidateGoodRfc2136Config(t *testing.T) {
 	cfg.RFC2136BatchChangeSize = 50
 	cfg.KubeAPIQPS = int(rest.DefaultQPS)
 	cfg.KubeAPIBurst = rest.DefaultBurst
+	cfg.KubeAPICacheSyncTimeout = 60 * time.Second
 
 	err := ValidateConfig(cfg)
 
@@ -386,6 +388,7 @@ func TestValidateGoodRfc2136GssTsigConfig(t *testing.T) {
 			RFC2136BatchChangeSize:  50,
 			KubeAPIQPS:              int(rest.DefaultQPS),
 			KubeAPIBurst:            rest.DefaultBurst,
+			KubeAPICacheSyncTimeout: 60 * time.Second,
 		},
 	}
 
@@ -517,6 +520,7 @@ func TestValidateGoodAzureConfig(t *testing.T) {
 	cfg.AzureConfigFile = "/path/to/azure.json"
 	cfg.KubeAPIQPS = int(rest.DefaultQPS)
 	cfg.KubeAPIBurst = rest.DefaultBurst
+	cfg.KubeAPICacheSyncTimeout = 60 * time.Second
 
 	err := ValidateConfig(cfg)
 
@@ -710,17 +714,24 @@ func TestValidateKubeAPILimits(t *testing.T) {
 		name    string
 		qps     int
 		burst   int
+		timeout time.Duration
 		wantErr bool
 	}{
-		{"valid", 5, 10, false},
-		{"zero qps", 0, 10, true},
-		{"negative qps", -1, 10, true},
-		{"zero burst", 5, 0, true},
-		{"negative burst", 5, -1, true},
+		{"valid", 5, 10, 60 * time.Second, false},
+		{"zero qps", 0, 10, 60 * time.Second, true},
+		{"negative qps", -1, 10, 60 * time.Second, true},
+		{"zero burst", 5, 0, 60 * time.Second, true},
+		{"negative burst", 5, -1, 60 * time.Second, true},
+		{"zero cache sync timeout", 5, 10, 0, true},
+		{"negative cache sync timeout", 5, 10, -5 * time.Second, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &externaldns.Config{KubeAPIQPS: tt.qps, KubeAPIBurst: tt.burst}
+			cfg := &externaldns.Config{
+				KubeAPIQPS:              tt.qps,
+				KubeAPIBurst:            tt.burst,
+				KubeAPICacheSyncTimeout: tt.timeout,
+			}
 			if tt.wantErr {
 				require.NotEmpty(t, validateKubeAPILimits(cfg))
 			} else {

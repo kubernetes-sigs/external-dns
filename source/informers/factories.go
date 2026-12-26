@@ -16,6 +16,7 @@ package informers
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 	v1 "k8s.io/api/core/v1"
@@ -86,14 +87,14 @@ func (f *Factories[T]) Start(stopCh <-chan struct{}) {
 	}
 }
 
-// WaitForCacheSyncAll waits for every factory cache to sync. Namespaces sync in parallel,
-// so startup stays within one timeout however many are watched.
+// WaitForCacheSyncAll waits for every factory cache to sync within timeout.
+// Namespaces sync in parallel, so startup stays within one timeout however many are watched.
 func WaitForCacheSyncAll[T interface {
 	Factory
 	informerFactory
-}](ctx context.Context, factories *Factories[T]) error {
+}](ctx context.Context, factories *Factories[T], timeout time.Duration) error {
 	return waitForCacheSyncAll(ctx, factories, func(ctx context.Context, factory T) error {
-		return WaitForCacheSync(ctx, factory)
+		return WaitForCacheSync(ctx, factory, timeout)
 	})
 }
 
@@ -101,9 +102,9 @@ func WaitForCacheSyncAll[T interface {
 func WaitForDynamicCacheSyncAll[T interface {
 	Factory
 	dynamicInformerFactory
-}](ctx context.Context, factories *Factories[T]) error {
+}](ctx context.Context, factories *Factories[T], timeout time.Duration) error {
 	return waitForCacheSyncAll(ctx, factories, func(ctx context.Context, factory T) error {
-		return WaitForDynamicCacheSync(ctx, factory)
+		return WaitForDynamicCacheSync(ctx, factory, timeout)
 	})
 }
 
