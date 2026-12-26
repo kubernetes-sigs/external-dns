@@ -135,7 +135,7 @@ func NewUnstructuredFQDNSource(
 	}
 
 	factories.Start(ctx.Done())
-	if err := informers.WaitForDynamicCacheSyncAll(ctx, factories); err != nil {
+	if err := informers.WaitForDynamicCacheSyncAll(ctx, factories, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
 

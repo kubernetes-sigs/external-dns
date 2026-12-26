@@ -45,6 +45,7 @@ type Config struct {
 	KubeConfig                                    string
 	RequestTimeout                                time.Duration
 	KubeAPIRequestTimeout                         time.Duration
+	KubeAPICacheSyncTimeout                       time.Duration
 	KubeAPIQPS                                    int
 	KubeAPIBurst                                  int
 	DefaultTargets                                []string
@@ -361,6 +362,7 @@ var defaultConfig = &Config{
 	Registry:                         RegistryTXT,
 	RequestTimeout:                   time.Second * 30,
 	KubeAPIRequestTimeout:            time.Second * 30,
+	KubeAPICacheSyncTimeout:          time.Second * 60,
 	KubeAPIQPS:                       int(rest.DefaultQPS),
 	KubeAPIBurst:                     rest.DefaultBurst,
 	RFC2136AXFR:                      false,
@@ -788,6 +790,7 @@ func bindFlags(b flags.FlagBinder, cfg *Config) {
 	b.StringVar("kubeconfig", "Retrieve target cluster configuration from a Kubernetes configuration file (default: $KUBECONFIG, ~/.kube/config, in-cluster)", defaultConfig.KubeConfig, &cfg.KubeConfig)
 	b.DurationVar("request-timeout", "[DEPRECATED: use --kube-api-request-timeout] Request timeout when calling Kubernetes APIs. 0s means no timeout", defaultConfig.RequestTimeout, &cfg.RequestTimeout)
 	b.DurationVar("kube-api-request-timeout", "Request timeout when calling Kubernetes APIs. 0s means no timeout", defaultConfig.KubeAPIRequestTimeout, &cfg.KubeAPIRequestTimeout)
+	b.DurationVar("kube-api-cache-sync-timeout", "Timeout for waiting for Kubernetes informer caches to sync during startup (default: 1m0s). Must be greater than 0. Increase only after ruling out RBAC, network, or API server issues.", defaultConfig.KubeAPICacheSyncTimeout, &cfg.KubeAPICacheSyncTimeout)
 	b.IntVar("kube-api-qps", "Maximum QPS to the Kubernetes API server from this client.", defaultConfig.KubeAPIQPS, &cfg.KubeAPIQPS)
 	b.IntVar("kube-api-burst", "Maximum burst for throttle to the Kubernetes API server from this client.", defaultConfig.KubeAPIBurst, &cfg.KubeAPIBurst)
 }

@@ -119,7 +119,7 @@ func validateAnnotationPrefix(cfg *externaldns.Config) field.ErrorList {
 	return nil
 }
 
-// validateKubeAPILimits ensures the Kubernetes API QPS and burst limits are positive.
+// validateKubeAPILimits ensures the Kubernetes API QPS, burst, and cache sync timeout are positive.
 func validateKubeAPILimits(cfg *externaldns.Config) field.ErrorList {
 	var errs field.ErrorList
 	if cfg.KubeAPIQPS <= 0 {
@@ -127,6 +127,9 @@ func validateKubeAPILimits(cfg *externaldns.Config) field.ErrorList {
 	}
 	if cfg.KubeAPIBurst <= 0 {
 		errs = append(errs, field.Invalid(field.NewPath("kube-api-burst"), cfg.KubeAPIBurst, "must be greater than 0"))
+	}
+	if cfg.KubeAPICacheSyncTimeout <= 0 {
+		errs = append(errs, field.Invalid(field.NewPath("kube-api-cache-sync-timeout"), cfg.KubeAPICacheSyncTimeout, "must be greater than 0"))
 	}
 	return errs
 }
