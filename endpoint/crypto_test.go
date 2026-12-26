@@ -17,6 +17,7 @@ limitations under the License.
 package endpoint
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -113,6 +114,87 @@ func TestGenerateNonceError(t *testing.T) {
 	nonce, err := GenerateNonce()
 	require.Error(t, err)
 	require.Empty(t, nonce)
+}
+
+func TestParseAESKey(t *testing.T) {
+	raw32ByteKey := []byte("12345678901234567890123456789012")
+	encoded32ByteKey := []byte(base64.StdEncoding.EncodeToString(raw32ByteKey))
+	encodedShortKey := []byte(base64.StdEncoding.EncodeToString([]byte("short-key")))
+	encodedLongKey := []byte(base64.StdEncoding.EncodeToString(make([]byte, 33)))
+
+	const wantErr = "the AES Encryption key must be 32 bytes long, in either plain text or base64-encoded format"
+
+	tests := []struct {
+		name    string
+		input   []byte
+		want    []byte
+		wantErr string
+	}{
+		{
+			name:    "nil key",
+			wantErr: wantErr,
+		},
+		{
+			name:    "empty key",
+			input:   []byte{},
+			wantErr: wantErr,
+		},
+		{
+			name:  "raw 32-byte key takes precedence over base64 decoding",
+			input: raw32ByteKey,
+			want:  raw32ByteKey,
+		},
+		{
+			name:  "valid base64-encoded 32-byte key",
+			input: encoded32ByteKey,
+			want:  raw32ByteKey,
+		},
+		{
+			name:    "invalid base64",
+			input:   []byte("!!!not-valid-base64!!!"),
+			wantErr: wantErr,
+		},
+		{
+			name:    "valid base64 with too-short decoded length",
+			input:   encodedShortKey,
+			wantErr: wantErr,
+		},
+		{
+			name:    "valid base64 with too-long decoded length",
+			input:   encodedLongKey,
+			wantErr: wantErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseAESKey(tt.input)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				require.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	t.Run("raw 32-byte key is copied and does not alias input", func(t *testing.T) {
+		input := []byte("passphrasewhichneedstobe32bytes!")
+		expected := bytes.Clone(input)
+
+		got, err := ParseAESKey(input)
+		require.NoError(t, err)
+		require.Equal(t, expected, got)
+
+		clear(got)
+		require.Equal(t, expected, input, "wiping returned key must not modify caller input")
+
+		got2, err := ParseAESKey(input)
+		require.NoError(t, err)
+		clear(input)
+		require.Equal(t, expected, got2, "wiping caller input must not modify returned key")
+	})
 }
 
 func (f *faultyReader) Read(_ []byte) (int, error) {
