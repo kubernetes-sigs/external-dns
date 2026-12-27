@@ -584,6 +584,24 @@ func TestValidateRecordTypes(t *testing.T) {
 	}
 }
 
+func TestValidateRecordTypesAfterParseFlags(t *testing.T) {
+	baseArgs := []string{"--source=service", "--provider=inmemory", "--policy=sync"}
+
+	t.Run("spellings normalised by ParseFlags are accepted", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cname, Txt", "--exclude-record-types=a")))
+
+		assert.NoError(t, ValidateConfig(cfg))
+	})
+
+	t.Run("a typo is still rejected", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cnmae")))
+
+		assert.ErrorContains(t, ValidateConfig(cfg), `managed-record-types: Unsupported value: "CNMAE"`)
+	})
+}
+
 func TestValidateNamespaces(t *testing.T) {
 	tests := []struct {
 		name        string
