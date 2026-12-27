@@ -49,6 +49,9 @@ func (f validatorFunc) Validate(cfg *externaldns.Config) field.ErrorList {
 
 // ValidateConfig performs validation on the Config object
 func ValidateConfig(cfg *externaldns.Config) error {
+	if cfg == nil {
+		return field.ErrorList{field.Required(field.NewPath("config"), "config cannot be nil")}.ToAggregate()
+	}
 	validators := []Validator{
 		validatorFunc(preValidateConfig),
 		validatorFunc(validateConfigForProvider),
