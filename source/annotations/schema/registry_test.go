@@ -209,7 +209,8 @@ func TestAliasAnnotationContract(t *testing.T) {
 		{name: "case-insensitive", source: "service", value: "aaaa", wantValid: true},
 		{name: "unknown value", source: "service", value: "yes", wantValid: false},
 		{name: "empty value", source: "service", value: "", wantValid: false},
-		{name: "source without provider-specific annotations", source: "pod", value: "true", wantValid: false},
+		{name: "pod", source: "pod", value: "true", wantValid: true},
+		{name: "source without provider-specific annotations", source: "node", value: "true", wantValid: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
