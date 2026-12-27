@@ -233,8 +233,13 @@ func preValidateConfig(cfg *externaldns.Config) field.ErrorList {
 	if cfg.Provider == "" {
 		errs = append(errs, field.Required(field.NewPath("provider"), "no provider specified"))
 	}
-	if cfg.Policy == "" {
+	switch cfg.Policy {
+	case "":
 		errs = append(errs, field.Required(field.NewPath("policy"), "--policy must be set explicitly (one of: sync, upsert-only, create-only)"))
+	case "sync", "upsert-only", "create-only":
+		// valid
+	default:
+		errs = append(errs, field.Invalid(field.NewPath("policy"), cfg.Policy, "unsupported policy (must be one of: sync, upsert-only, create-only)"))
 	}
 	return errs
 }
