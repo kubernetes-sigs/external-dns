@@ -19,8 +19,6 @@ package godaddy
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"slices"
 	"sort"
 	"testing"
 
@@ -555,31 +553,85 @@ func TestFindZoneRecord(t *testing.T) {
 }
 
 func TestGroupByNameAndType(t *testing.T) {
-	p := &GDProvider{}
-	zoneRecords := []gdRecords{
+	tests := []struct {
+		name        string
+		zoneRecords []gdRecords
+		want        []*endpoint.Endpoint
+	}{
 		{
-			zone: "example.org",
-			records: []gdRecordField{
-				{Name: "@", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.1"},
-				{Name: "@", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.2"},
-				{Name: "www", Type: endpoint.RecordTypeCNAME, TTL: 3600, Data: "example.org"},
+			name: "record in zone",
+			zoneRecords: []gdRecords{
+				{zone: "example.org", records: []gdRecordField{
+					{Name: "www", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.1"},
+				}},
+			},
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 600, "203.0.113.1"),
 			},
 		},
 		{
-			zone: "example.net",
-			records: []gdRecordField{
-				{Name: "api", Type: endpoint.RecordTypeTXT, TTL: 600, Data: "hello"},
+			name: "apex record uses the zone name",
+			zoneRecords: []gdRecords{
+				{zone: "example.org", records: []gdRecordField{
+					{Name: "@", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.1"},
+				}},
 			},
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 600, "203.0.113.1"),
+			},
+		},
+		{
+			name: "same name and type are merged into one endpoint",
+			zoneRecords: []gdRecords{
+				{zone: "example.org", records: []gdRecordField{
+					{Name: "@", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.1"},
+					{Name: "@", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.2"},
+				}},
+			},
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("example.org", endpoint.RecordTypeA, 600, "203.0.113.1", "203.0.113.2"),
+			},
+		},
+		{
+			name: "same name with different types stays separate",
+			zoneRecords: []gdRecords{
+				{zone: "example.org", records: []gdRecordField{
+					{Name: "www", Type: endpoint.RecordTypeA, TTL: 600, Data: "203.0.113.1"},
+					{Name: "www", Type: endpoint.RecordTypeTXT, TTL: 3600, Data: "hello"},
+				}},
+			},
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 600, "203.0.113.1"),
+				endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeTXT, 3600, "hello"),
+			},
+		},
+		{
+			name: "records from several zones",
+			zoneRecords: []gdRecords{
+				{zone: "example.org", records: []gdRecordField{
+					{Name: "www", Type: endpoint.RecordTypeCNAME, TTL: 3600, Data: "example.org"},
+				}},
+				{zone: "example.net", records: []gdRecordField{
+					{Name: "api", Type: endpoint.RecordTypeTXT, TTL: 600, Data: "hello"},
+				}},
+			},
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeCNAME, 3600, "example.org"),
+				endpoint.NewEndpointWithTTL("api.example.net", endpoint.RecordTypeTXT, 600, "hello"),
+			},
+		},
+		{
+			name:        "no records",
+			zoneRecords: []gdRecords{{zone: "example.org"}},
+			want:        []*endpoint.Endpoint{},
 		},
 	}
-
-	got := summarize(p.groupByNameAndType(zoneRecords))
-
-	assert.ElementsMatch(t, []string{
-		"example.org A 600 [203.0.113.1 203.0.113.2]",
-		"www.example.org CNAME 3600 [example.org]",
-		"api.example.net TXT 600 [hello]",
-	}, got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &GDProvider{}
+			assert.ElementsMatch(t, tt.want, p.groupByNameAndType(tt.zoneRecords))
+		})
+	}
 }
 
 func TestRecordsFiltersUnsupportedTypes(t *testing.T) {
@@ -619,10 +671,10 @@ func TestRecordsMultipleZones(t *testing.T) {
 	endpoints, err := p.Records(t.Context())
 	require.NoError(t, err)
 
-	assert.ElementsMatch(t, []string{
-		"www.example.org A 600 [203.0.113.1]",
-		"api.example.net A 600 [203.0.113.2]",
-	}, summarize(endpoints))
+	assert.ElementsMatch(t, []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("www.example.org", endpoint.RecordTypeA, 600, "203.0.113.1"),
+		endpoint.NewEndpointWithTTL("api.example.net", endpoint.RecordTypeA, 600, "203.0.113.2"),
+	}, endpoints)
 
 	client.AssertExpectations(t)
 }
@@ -805,15 +857,4 @@ func expectZoneWithRecord(client *mockGoDaddyClient, records ...gdRecordField) {
 	}
 	client.On("Get", domainsURI).Return([]gdZone{{Domain: zoneNameExampleNet}}, nil).Once()
 	client.On("Get", "/v1/domains/example.net/records").Return(records, nil).Once()
-}
-
-// summarize renders endpoints as "name type ttl [targets]" for order-independent comparison.
-func summarize(endpoints []*endpoint.Endpoint) []string {
-	out := make([]string, 0, len(endpoints))
-	for _, ep := range endpoints {
-		targets := slices.Clone([]string(ep.Targets))
-		slices.Sort(targets)
-		out = append(out, fmt.Sprintf("%s %s %d %v", ep.DNSName, ep.RecordType, ep.RecordTTL, targets))
-	}
-	return out
 }
