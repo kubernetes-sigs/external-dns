@@ -552,6 +552,16 @@ func (p coreDNSProvider) deleteEndpoints(ctx context.Context, endpoints []*endpo
 		if err != nil {
 			return err
 		}
+		// Every target has its own etcd key, and randomPrefixLabel only names the last one read.
+		for _, target := range ep.Targets {
+			prefix := ep.Labels[target]
+			if prefix == "" || prefix == ep.Labels[randomPrefixLabel] || slices.Contains(skipLabels, target) {
+				continue
+			}
+			if err := p.deleteByDnsName(ctx, prefix+"."+ep.DNSName, true); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

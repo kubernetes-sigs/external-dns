@@ -412,6 +412,36 @@ func TestCNAMEWithTXTServiceTranslation(t *testing.T) {
 	}
 }
 
+func TestDeleteRecordWithMultipleTargets(t *testing.T) {
+	client := &fakeETCDClient{services: map[string]Service{}}
+	coredns := coreDNSProvider{client: client, coreDNSPrefix: defaultCoreDNSPrefix}
+
+	err := coredns.ApplyChanges(t.Context(), &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("domain1.local", endpoint.RecordTypeA, "5.5.5.5", "6.6.6.6", "7.7.7.7"),
+			endpoint.NewEndpoint("domain1.local", endpoint.RecordTypeTXT, "owner-marker"),
+			endpoint.NewEndpoint("domain2.local", endpoint.RecordTypeA, "5.5.5.5"),
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, client.services, 4)
+
+	records, err := coredns.Records(t.Context())
+	require.NoError(t, err)
+	var toDelete []*endpoint.Endpoint
+	for _, ep := range records {
+		if ep.DNSName == "domain1.local" {
+			toDelete = append(toDelete, ep)
+		}
+	}
+	require.NoError(t, coredns.ApplyChanges(t.Context(), &plan.Changes{Delete: toDelete}))
+
+	require.Len(t, client.services, 1, "all targets of domain1 must be deleted")
+	for key := range client.services {
+		assert.Contains(t, key, "/skydns/local/domain2/")
+	}
+}
+
 // Deleting a TXT ownership marker must NOT delete the sibling A record that
 // shares the same dnsName. TXT keys (e.g. /skydns/local/domain1) are byte-
 // prefixes of A keys (/skydns/local/domain1/<random>); WithPrefix delete on
