@@ -558,6 +558,8 @@ func (e *Endpoint) RetainProviderProperties(provider string) {
 	if len(e.ProviderSpecific) == 0 {
 		return
 	}
+	// Sources share one slice between the endpoints of a resource.
+	e.ProviderSpecific = slices.Clone(e.ProviderSpecific)
 	if provider != "" {
 		prefix := provider + "/"
 		e.ProviderSpecific = slices.DeleteFunc(e.ProviderSpecific, func(prop ProviderSpecificProperty) bool {

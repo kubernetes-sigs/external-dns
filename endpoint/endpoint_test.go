@@ -638,6 +638,27 @@ func TestRetainProviderProperties(t *testing.T) {
 	}
 }
 
+func TestRetainProviderPropertiesSharedSlice(t *testing.T) {
+	shared := ProviderSpecific{
+		{Name: "aws/weight", Value: "10"},
+		{Name: "cloudflare/proxied", Value: "true"},
+		{Name: "aws/health-check-id", Value: "hc"},
+	}
+	endpoints := EndpointsForHostname("a.example.org", Targets{"1.2.3.4", "2001:db8::1"}, 0, shared, "id", "")
+	require.Len(t, endpoints, 2)
+
+	for _, ep := range endpoints {
+		ep.RetainProviderProperties("aws")
+	}
+
+	for _, ep := range endpoints {
+		require.Equal(t, ProviderSpecific{
+			{Name: "aws/health-check-id", Value: "hc"},
+			{Name: "aws/weight", Value: "10"},
+		}, ep.ProviderSpecific, ep.RecordType)
+	}
+}
+
 func TestFilterEndpointsByOwnerIDWithRecordTypeA(t *testing.T) {
 	foo1 := &Endpoint{
 		DNSName:    "foo.com",
