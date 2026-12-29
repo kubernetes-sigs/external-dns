@@ -693,6 +693,13 @@ func TestParseFlagsRecordTypes(t *testing.T) {
 	assert.Equal(t, []string{"AAAA", "TXT"}, cfg.ExcludeDNSRecordTypes)
 }
 
+func TestManagedRecordTypesHelpListsKnownTypes(t *testing.T) {
+	help := App(NewConfig()).GetFlag("managed-record-types").Model().Help
+	for _, recordType := range endpoint.KnownRecordTypes {
+		assert.Regexp(t, `\b`+recordType+`\b`, help)
+	}
+}
+
 func TestPasswordsNotLogged(t *testing.T) {
 	cfg := Config{
 		PDNSAPIKey:        "pdns-api-key",

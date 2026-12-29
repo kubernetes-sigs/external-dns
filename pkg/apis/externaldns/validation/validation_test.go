@@ -542,6 +542,66 @@ func TestValidateCreatePTRWithPTRManagedPasses(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestValidateRecordTypes(t *testing.T) {
+	tests := []struct {
+		name        string
+		managed     []string
+		excluded    []string
+		expectedErr string
+	}{
+		{
+			name:     "known types",
+			managed:  []string{"A", "PTR", "TLSA"},
+			excluded: []string{"TXT"},
+		},
+		{
+			name:        "unknown managed type",
+			managed:     []string{"A", "CNMAE"},
+			expectedErr: `managed-record-types: Unsupported value: "CNMAE"`,
+		},
+		{
+			name:        "unknown excluded type",
+			managed:     []string{"A"},
+			excluded:    []string{"TXTT"},
+			expectedErr: `exclude-record-types: Unsupported value: "TXTT"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newValidConfig(t)
+			cfg.ManagedDNSRecordTypes = tt.managed
+			cfg.ExcludeDNSRecordTypes = tt.excluded
+
+			err := ValidateConfig(cfg)
+
+			if tt.expectedErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.expectedErr)
+		})
+	}
+}
+
+func TestValidateRecordTypesAfterParseFlags(t *testing.T) {
+	baseArgs := []string{"--source=service", "--provider=inmemory", "--policy=sync"}
+
+	t.Run("spellings normalised by ParseFlags are accepted", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cname, Txt", "--exclude-record-types=a")))
+
+		assert.NoError(t, ValidateConfig(cfg))
+	})
+
+	t.Run("a typo is still rejected", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cnmae")))
+
+		assert.ErrorContains(t, ValidateConfig(cfg), `managed-record-types: Unsupported value: "CNMAE"`)
+	})
+}
+
 func TestValidateNamespaces(t *testing.T) {
 	tests := []struct {
 		name        string
