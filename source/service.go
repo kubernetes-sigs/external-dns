@@ -158,10 +158,13 @@ func NewServiceSource(
 			informers.TransformRemoveManagedFields(),
 			informers.TransformRemoveLastAppliedConfig(),
 		))
-		podInformers.MustSetTransform(informers.TransformerWithOptions[*v1.Pod](
-			informers.TransformRemoveManagedFields(),
-			informers.TransformRemoveLastAppliedConfig(),
-			informers.TransformKeepAnnotationPrefix(annotations.AnnotationKeyPrefix),
+		podInformers.MustSetTransform(informers.ChainTransforms(
+			informers.TransformerWithOptions[*v1.Pod](
+				informers.TransformRemoveManagedFields(),
+				informers.TransformRemoveLastAppliedConfig(),
+				informers.TransformKeepAnnotationPrefix(annotations.AnnotationKeyPrefix),
+			),
+			informers.MutatingTransformer(slimServicePod),
 		))
 
 		endpointSlicesInformers.MustAddEventHandler(informers.DefaultEventHandler())
@@ -174,10 +177,12 @@ func NewServiceSource(
 	if sTypesFilter.isRequired(v1.ServiceTypeNodePort) {
 		nodeFactory = kubeinformers.NewSharedInformerFactory(kubeClient, 0)
 		nodeInformer = nodeFactory.Core().V1().Nodes()
-		informers.MustSetTransform(nodeInformer.Informer(), informers.TransformerWithOptions[*v1.Node](
-			informers.TransformRemoveManagedFields(),
-			informers.TransformRemoveLastAppliedConfig(),
-			informers.TransformRemoveStatusConditions(),
+		informers.MustSetTransform(nodeInformer.Informer(), informers.ChainTransforms(
+			informers.TransformerWithOptions[*v1.Node](
+				informers.TransformRemoveManagedFields(),
+				informers.TransformRemoveLastAppliedConfig(),
+			),
+			informers.MutatingTransformer(slimLookupNode),
 		))
 		informers.MustAddEventHandler(nodeInformer.Informer(), informers.DefaultEventHandler())
 	}

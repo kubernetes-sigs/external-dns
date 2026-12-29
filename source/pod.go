@@ -93,10 +93,12 @@ func NewPodSource(
 		informers.TransformRemoveLastAppliedConfig(),
 		informers.TransformRemoveStatusConditions(),
 	))
-	informers.MustSetTransform(nodeInformer.Informer(), informers.TransformerWithOptions[*v1.Node](
-		informers.TransformRemoveManagedFields(),
-		informers.TransformRemoveLastAppliedConfig(),
-		informers.TransformRemoveStatusConditions(),
+	informers.MustSetTransform(nodeInformer.Informer(), informers.ChainTransforms(
+		informers.TransformerWithOptions[*v1.Node](
+			informers.TransformRemoveManagedFields(),
+			informers.TransformRemoveLastAppliedConfig(),
+		),
+		informers.MutatingTransformer(slimLookupNode),
 	))
 
 	podInformers.MustAddEventHandler(informers.DefaultEventHandler())

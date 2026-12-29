@@ -150,6 +150,33 @@ func TransformerWithOptions[T Object](optFns ...func(*TransformOptions)) cache.T
 	}
 }
 
+// MutatingTransformer returns a cache.TransformFunc that calls mutate on objects of
+// type T in place and passes every other object through unchanged. It never returns
+// nil (see TransformerWithOptions); mutate must be idempotent, because client-go may
+// hand an already-transformed object back to the transform.
+func MutatingTransformer[T Object](mutate func(T)) cache.TransformFunc {
+	return func(obj any) (any, error) {
+		if entity, ok := obj.(T); ok {
+			mutate(entity)
+		}
+		return obj, nil
+	}
+}
+
+// ChainTransforms returns a cache.TransformFunc that applies fns in order and stops at
+// the first error.
+func ChainTransforms(fns ...cache.TransformFunc) cache.TransformFunc {
+	return func(obj any) (any, error) {
+		var err error
+		for _, fn := range fns {
+			if obj, err = fn(obj); err != nil {
+				return nil, err
+			}
+		}
+		return obj, nil
+	}
+}
+
 // MustSetTransform calls SetTransform on the informer and panics on error.
 // SetTransform only errors if the informer has already been started, which is a
 // programming error — callers must invoke it before factory.Start().
