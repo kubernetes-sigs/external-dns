@@ -74,6 +74,7 @@ var groups = map[string][]v3.DNSDomainRecord{
 	domainIDs[1]: {
 		{ID: v3.UUID(uuid.New().String()), Name: "v2", Type: v3.DNSDomainRecordTypeA, Content: "test", Ttl: 3600},
 		{ID: v3.UUID(uuid.New().String()), Name: "v3", Type: v3.DNSDomainRecordTypeALIAS, Content: "test", Ttl: 3600},
+		{ID: v3.UUID(uuid.New().String()), Name: "v6", Type: v3.DNSDomainRecordTypeAAAA, Content: "2001:db8::1", Ttl: 3600},
 	},
 	domainIDs[2]: {
 		{ID: v3.UUID(uuid.New().String()), Name: "v1", Type: v3.DNSDomainRecordTypeTXT, Content: "test", Ttl: 3600},
@@ -155,10 +156,11 @@ func TestExoscaleGetRecords(t *testing.T) {
 	provider := NewExoscaleProviderWithClient(NewExoscaleClientStub(), false, 0)
 	recs, err := provider.Records(t.Context())
 	if err == nil {
-		assert.Len(t, recs, 3)
+		assert.Len(t, recs, 4)
 		assert.True(t, contains(recs, "v1.foo.com"))
 		assert.True(t, contains(recs, "v2.bar.com"))
 		assert.True(t, contains(recs, "v2.foo.com"))
+		assert.True(t, contains(recs, "v6.bar.com"))
 		assert.False(t, contains(recs, "v3.bar.com"))
 		assert.False(t, contains(recs, "v1.foobar.com"))
 	} else {
