@@ -237,6 +237,77 @@ func TestGoDaddyZoneRecords(t *testing.T) {
 	client.AssertExpectations(t)
 }
 
+func TestGoDaddyZoneMatchingIgnoresCase(t *testing.T) {
+	tests := []struct {
+		hostname string
+		zone     string
+		inZone   bool
+		relative string
+	}{
+		{hostname: "example.net", zone: "example.net", inZone: true, relative: "@"},
+		{hostname: "Example.NET", zone: "example.net", inZone: true, relative: "@"},
+		{hostname: ".example.net", zone: "example.net", inZone: true, relative: "@"},
+		{hostname: "www.example.net", zone: "example.net", inZone: true, relative: "www"},
+		{hostname: "www.Example.net", zone: "example.net", inZone: true, relative: "www"},
+		{hostname: "app.WWW.example.NET", zone: "example.net", inZone: true, relative: "app.WWW"},
+		{hostname: "www.example.net", zone: "Example.Net", inZone: true, relative: "www"},
+		{hostname: "notexample.net", zone: "example.net", inZone: false, relative: "notexample.net"},
+		{hostname: "NotExample.net", zone: "example.net", inZone: false, relative: "NotExample.net"},
+		{hostname: "example.org", zone: "example.net", inZone: false, relative: "example.org"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.hostname+" in "+tt.zone, func(t *testing.T) {
+			assert.Equal(t, tt.inZone, inZone(tt.hostname, tt.zone))
+			assert.Equal(t, tt.relative, relativeName(tt.hostname, tt.zone))
+		})
+	}
+}
+
+func TestGoDaddyApplyChangesMixedCaseHostnames(t *testing.T) {
+	const recordsURI = "/v1/domains/example.net/records"
+
+	tests := []struct {
+		name     string
+		existing []gdRecordField
+		changes  plan.Changes
+		method   string
+		args     []any
+	}{
+		{
+			name:    "create record with upper-case zone part",
+			changes: plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpoint("www.Example.NET", endpoint.RecordTypeA, "203.0.113.1")}},
+			method:  "Patch",
+			args:    []any{recordsURI, []gdRecordField{{Name: "www", Type: endpoint.RecordTypeA, TTL: defaultTTL, Data: "203.0.113.1"}}},
+		},
+		{
+			name:    "create apex record with upper-case zone name",
+			changes: plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpoint("EXAMPLE.net", endpoint.RecordTypeA, "203.0.113.1")}},
+			method:  "Patch",
+			args:    []any{recordsURI, []gdRecordField{{Name: "@", Type: endpoint.RecordTypeA, TTL: defaultTTL, Data: "203.0.113.1"}}},
+		},
+		{
+			name:     "delete record with mixed-case zone part",
+			existing: []gdRecordField{{Name: "www", Type: endpoint.RecordTypeA, TTL: defaultTTL, Data: "203.0.113.1"}},
+			changes:  plan.Changes{Delete: []*endpoint.Endpoint{endpoint.NewEndpoint("www.Example.net", endpoint.RecordTypeA, "203.0.113.1")}},
+			method:   "Delete",
+			args:     []any{recordsURI + "/A/www"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newMockGoDaddyClient(t)
+			p := &GDProvider{client: client}
+
+			client.On("Get", domainsURI).Return([]gdZone{{Domain: zoneNameExampleNet}}, nil).Once()
+			client.On("Get", recordsURI).Return(tt.existing, nil).Once()
+			client.On(tt.method, tt.args...).Return(nil, nil).Once()
+
+			require.NoError(t, p.ApplyChanges(t.Context(), &tt.changes))
+			client.AssertExpectations(t)
+		})
+	}
+}
+
 func TestGoDaddyRecords(t *testing.T) {
 	assert := assert.New(t)
 	client := newMockGoDaddyClient(t)
