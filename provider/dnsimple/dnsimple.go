@@ -304,7 +304,7 @@ func (p *dnsimpleProvider) ApplyChanges(ctx context.Context, changes *plan.Chang
 func dnsimpleSuitableZone(hostname string, zones map[string]dnsimple.Zone) *dnsimple.Zone {
 	var zone *dnsimple.Zone
 	for _, z := range zones {
-		if strings.HasSuffix(hostname, z.Name) {
+		if hostname == z.Name || strings.HasSuffix(hostname, "."+z.Name) {
 			if zone == nil || len(z.Name) > len(zone.Name) {
 				newZ := z
 				zone = &newZ
