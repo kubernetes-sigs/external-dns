@@ -504,6 +504,43 @@ func TestUnstructured_DifferentScenarios(t *testing.T) {
 	}
 }
 
+func TestUnstructured_IgnoreHostnameAnnotationKeepsTemplateHostnameAndTargetAnnotation(t *testing.T) {
+	resources := []string{"virtualmachineinstances.v1.kubevirt.io"}
+	objects := []*unstructured.Unstructured{
+		{
+			Object: map[string]any{
+				"apiVersion": "kubevirt.io/v1",
+				"kind":       "VirtualMachineInstance",
+				"metadata": map[string]any{
+					"name":      "my-vm",
+					"namespace": "default",
+					"annotations": map[string]any{
+						annotations.HostnameKey: "annotated.example.com",
+						annotations.TargetKey:   "203.0.113.66",
+					},
+				},
+			},
+		},
+	}
+
+	kubeClient, dynamicClient := setupUnstructuredTestClients(t, resources, objects)
+	src, err := NewUnstructuredFQDNSource(t.Context(), dynamicClient, kubeClient, &config.Config{
+		IgnoreHostnameAnnotation: true,
+		LabelFilter:              labels.Everything(),
+		UnstructuredResources:    resources,
+		TemplateEngine: templatetest.MustEngine(t,
+			"{{.Name}}.{{.Namespace}}.example.com", "192.0.2.10", "", false),
+	})
+	require.NoError(t, err)
+
+	got, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	testutils.ValidateEndpoints(t, got, []*endpoint.Endpoint{
+		endpoint.NewEndpoint("my-vm.default.example.com", endpoint.RecordTypeA, "203.0.113.66").
+			WithLabel(endpoint.ResourceLabelKey, "virtualmachineinstance/default/my-vm"),
+	})
+}
+
 func makeUnstructuredVM(name string, ann map[string]any) *unstructured.Unstructured {
 	base := map[string]any{
 		annotations.HostnameKey: name + ".example.com",

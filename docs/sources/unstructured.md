@@ -100,6 +100,7 @@ spec:
 | `--fqdn-target-template`    | Go template returning `host:target` pairs (repeatable; comma-separated values within one flag also accepted) |
 | `--label-filter`            | Filter resources by labels                                                        |
 | `--annotation-filter`       | Filter resources by annotations                                                   |
+| `--ignore-hostname-annotation` | Ignore the hostname annotation while keeping template-generated names          |
 | `--combine-fqdn-annotation` | Combine FQDN template and Annotations instead of overwriting                      |
 
 ## Template Syntax
