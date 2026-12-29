@@ -974,6 +974,58 @@ func (suite *NewPDNSProviderTestSuite) TestPDNSConvertEndpointsToZones() {
 	suite.Equal([]pgo.Zone{ZoneEmptyToPreferAliasPatch}, zlist)
 }
 
+func (suite *NewPDNSProviderTestSuite) TestPDNSConvertEndpointsToZonesMixedCase() {
+	p := &PDNSProvider{
+		client: &PDNSAPIClientStubConfigurable{zones: []pgo.Zone{ZoneEmpty}},
+	}
+
+	// Uppercase letters in the zone part of the hostname must not stop the
+	// record from matching the zone example.com., and a CNAME at the apex
+	// must still become an ALIAS.
+	zlist, err := p.ConvertEndpointsToZones(context.Background(), []*endpoint.Endpoint{
+		endpoint.NewEndpoint("app.Example.COM", endpoint.RecordTypeA, "192.0.2.1"),
+		endpoint.NewEndpoint("Example.com", endpoint.RecordTypeCNAME, "target.example.org"),
+	}, PdnsReplace)
+	suite.Require().NoError(err)
+
+	want := ZoneEmpty
+	want.RRsets = []pgo.RRset{
+		{
+			Name:       new("Example.com."),
+			Type:       new(pgo.RRTypeALIAS),
+			TTL:        pgo.Uint32(300),
+			ChangeType: new(pgo.ChangeTypeReplace),
+			Records:    []pgo.Record{{Content: new("target.example.org."), Disabled: new(false)}},
+		},
+		{
+			Name:       new("app.Example.COM."),
+			Type:       new(pgo.RRTypeA),
+			TTL:        pgo.Uint32(300),
+			ChangeType: new(pgo.ChangeTypeReplace),
+			Records:    []pgo.Record{{Content: new("192.0.2.1"), Disabled: new(false)}},
+		},
+	}
+	suite.Equal([]pgo.Zone{want}, zlist)
+}
+
+func TestPDNSInZone(t *testing.T) {
+	for _, tt := range []struct {
+		dnsname, zone string
+		want          bool
+	}{
+		{"example.com.", "example.com.", true},
+		{"app.example.com.", "example.com.", true},
+		{"app.Example.COM.", "example.com.", true},
+		{"EXAMPLE.com.", "example.com.", true},
+		{"app.example.com.", "Example.com.", true},
+		{"notexample.com.", "example.com.", false},
+		{"example.org.", "example.com.", false},
+		{"com.", "example.com.", false},
+	} {
+		assert.Equal(t, tt.want, inZone(tt.dnsname, tt.zone), "inZone(%q, %q)", tt.dnsname, tt.zone)
+	}
+}
+
 func (suite *NewPDNSProviderTestSuite) TestPDNSConvertEndpointsToZonesPartitionZones() {
 	// Test DomainFilters
 	p := &PDNSProvider{

@@ -324,6 +324,17 @@ func (p *PDNSProvider) GetDomainFilter() endpoint.DomainFilterInterface {
 	return endpoint.NewDomainFilter(zoneNames)
 }
 
+// inZone reports whether dnsname is the zone apex or a name inside the zone.
+// DNS names are case-insensitive, so a hostname such as app.Example.com.
+// belongs to the zone example.com.
+func inZone(dnsname, zoneName string) bool {
+	if strings.EqualFold(dnsname, zoneName) {
+		return true
+	}
+	suffix := "." + zoneName
+	return len(dnsname) > len(suffix) && strings.EqualFold(dnsname[len(dnsname)-len(suffix):], suffix)
+}
+
 // ConvertEndpointsToZones marshals endpoints into pdns compatible Zone structs
 func (p *PDNSProvider) ConvertEndpointsToZones(ctx context.Context, eps []*endpoint.Endpoint, changetype pdnsChangeType) ([]pgo.Zone, error) {
 	var zoneList = make([]pgo.Zone, 0)
@@ -362,7 +373,7 @@ func (p *PDNSProvider) ConvertEndpointsToZones(ctx context.Context, eps []*endpo
 		for i := 0; i < len(endpoints); {
 			ep := endpoints[i]
 			dnsname := provider.EnsureTrailingDot(ep.DNSName)
-			if dnsname == zoneName || strings.HasSuffix(dnsname, "."+zoneName) {
+			if inZone(dnsname, zoneName) {
 				records := []pgo.Record{}
 				recordType := ep.RecordType
 				for _, t := range ep.Targets {
@@ -377,7 +388,7 @@ func (p *PDNSProvider) ConvertEndpointsToZones(ctx context.Context, eps []*endpo
 				// 2. If annotation external-dns.kubernetes.io/alias=true is set
 				//    (can be set via --prefer-alias flag globally or per-resource annotation)
 				if ep.RecordType == endpoint.RecordTypeCNAME {
-					useAlias := dnsname == zoneName || p.hasAliasAnnotation(ep)
+					useAlias := strings.EqualFold(dnsname, zoneName) || p.hasAliasAnnotation(ep)
 					if useAlias {
 						log.Debugf("Converting CNAME record %q to ALIAS", dnsname)
 						recordType = string(pgo.RRTypeALIAS)
@@ -425,7 +436,7 @@ func (p *PDNSProvider) ConvertEndpointsToZones(ctx context.Context, eps []*endpo
 		for i := 0; i < len(endpoints); {
 			ep := endpoints[i]
 			dnsname := provider.EnsureTrailingDot(ep.DNSName)
-			if dnsname == zoneName || strings.HasSuffix(dnsname, "."+zoneName) {
+			if inZone(dnsname, zoneName) {
 				// "pop" endpoint if it's matched to a residual zone... essentially a no-op
 				log.Debugf("Ignoring Endpoint because it was matched to a zone that was not specified within Domain Filter(s): %s", dnsname)
 				endpoints = append(endpoints[0:i], endpoints[i+1:]...)
