@@ -24,6 +24,7 @@ import (
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/idna"
+	"sigs.k8s.io/external-dns/internal/sets"
 )
 
 // Plan can convert a list of desired and current records to a series of create,
@@ -206,6 +207,8 @@ func (p *Plan) Calculate() *Plan {
 func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 	changes := &Changes{}
 	var inSync []*endpoint.Endpoint
+	// A set, because one record can block both an update and a create.
+	foreign := sets.New[*endpoint.Endpoint]()
 
 	for key, row := range t.rows {
 		switch {
@@ -224,7 +227,7 @@ func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 
 		// dns name is taken
 		case len(row.candidates) > 0:
-			p.appendTakenDNSNameChanges(t, changes, key, row, &inSync)
+			p.appendTakenDNSNameChanges(t, changes, key, row, &inSync, foreign)
 		}
 	}
 
@@ -234,6 +237,17 @@ func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 
 	// filter out updates this external dns does not have ownership claim over
 	if p.OwnerID != "" {
+		// Deletes are not counted: in a shared zone every foreign record is a
+		// delete candidate on every sync, which would keep the gauge non-zero.
+		for _, current := range changes.UpdateOld {
+			if !current.IsOwnedBy(p.OwnerID) {
+				foreign.Insert(current)
+			}
+		}
+		for current := range foreign {
+			recordOwnerMismatch(p.OwnerID, current)
+		}
+
 		changes.Delete = endpoint.FilterEndpointsByOwnerID(p.OwnerID, changes.Delete)
 		changes.Delete = endpoint.RemoveDuplicates(changes.Delete)
 		changes.UpdateOld = endpoint.FilterEndpointsByOwnerID(p.OwnerID, changes.UpdateOld)
@@ -248,7 +262,8 @@ func (p *Plan) appendTakenDNSNameChanges(
 	changes *Changes,
 	key planKey,
 	row *planTableRow,
-	inSync *[]*endpoint.Endpoint) {
+	inSync *[]*endpoint.Endpoint,
+	foreign sets.Set[*endpoint.Endpoint]) {
 	// apply changes for each record type
 	rowChanges := p.calculatePlanTableRowChanges(t, key, row, inSync)
 	changes.Delete = append(changes.Delete, rowChanges.Delete...)
@@ -264,7 +279,7 @@ func (p *Plan) appendTakenDNSNameChanges(
 		for _, current := range row.current {
 			if !current.IsOwnedBy(p.OwnerID) {
 				ownersMatch = false
-				recordOwnerMismatch(p.OwnerID, current)
+				foreign.Insert(current)
 				if log.IsLevelEnabled(log.DebugLevel) {
 					log.Debugf(`Skipping endpoint %v because owner id does not match for one or more items to create, found: "%s", required: "%s"`, current, current.Labels[endpoint.OwnerLabelKey], p.OwnerID)
 				}

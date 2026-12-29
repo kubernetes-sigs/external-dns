@@ -104,6 +104,90 @@ func TestCalculateOwnerMismatchDetection(t *testing.T) {
 	logtest.TestHelperLogContains("owner id does not match for one or more items to create", hook, t)
 }
 
+func TestOwnerMismatchMetricUpdates(t *testing.T) {
+	newRecord := func(recordType, target, owner string) *endpoint.Endpoint {
+		ep := endpoint.NewEndpoint("app.example.com", recordType, target)
+		if owner != "" {
+			ep.Labels[endpoint.OwnerLabelKey] = owner
+		}
+		return ep
+	}
+	foreignA := newRecord(endpoint.RecordTypeA, "192.0.2.10", "owner-b")
+	desiredA := newRecord(endpoint.RecordTypeA, "192.0.2.20", "")
+
+	tests := []struct {
+		name     string
+		policy   Policy
+		current  []*endpoint.Endpoint
+		desired  []*endpoint.Endpoint
+		expected float64
+	}{
+		{
+			name:     "update of a record owned by another instance",
+			policy:   &SyncPolicy{},
+			current:  []*endpoint.Endpoint{foreignA},
+			desired:  []*endpoint.Endpoint{desiredA},
+			expected: 1,
+		},
+		{
+			name:     "update of a record without an owner",
+			policy:   &SyncPolicy{},
+			current:  []*endpoint.Endpoint{newRecord(endpoint.RecordTypeA, "192.0.2.10", "")},
+			desired:  []*endpoint.Endpoint{desiredA},
+			expected: 1,
+		},
+		{
+			name:    "record blocking both an update and a create is counted once",
+			policy:  &SyncPolicy{},
+			current: []*endpoint.Endpoint{foreignA},
+			desired: []*endpoint.Endpoint{
+				desiredA,
+				newRecord(endpoint.RecordTypeAAAA, "2001:db8::1", ""),
+			},
+			expected: 1,
+		},
+		{
+			name:    "update of an owned record",
+			policy:  &SyncPolicy{},
+			current: []*endpoint.Endpoint{newRecord(endpoint.RecordTypeA, "192.0.2.10", "owner-a")},
+			desired: []*endpoint.Endpoint{desiredA},
+		},
+		{
+			name:    "foreign record already in sync",
+			policy:  &SyncPolicy{},
+			current: []*endpoint.Endpoint{foreignA},
+			desired: []*endpoint.Endpoint{newRecord(endpoint.RecordTypeA, "192.0.2.10", "")},
+		},
+		{
+			name:    "delete of a foreign record",
+			policy:  &SyncPolicy{},
+			current: []*endpoint.Endpoint{foreignA},
+		},
+		{
+			name:    "update not allowed by the policy",
+			policy:  &CreateOnlyPolicy{},
+			current: []*endpoint.Endpoint{foreignA},
+			desired: []*endpoint.Endpoint{desiredA},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Plan{
+				Policies:       []Policy{tt.policy},
+				Current:        tt.current,
+				Desired:        tt.desired,
+				ManagedRecords: []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA},
+				OwnerID:        "owner-a",
+			}
+			p.Calculate()
+
+			testutils.TestHelperVerifyMetricsGaugeVectorWithLabels(t, tt.expected, registryOwnerMismatchPerSync.Gauge,
+				map[string]string{"record_type": endpoint.RecordTypeA, "owner": "owner-a", "domain": "example.com"})
+		})
+	}
+}
+
 func TestOwnerMismatchMetricDistribution(t *testing.T) {
 	p := newOwnerMismatchFixture()
 
