@@ -1023,6 +1023,231 @@ func TestDomainFilterMatchParent(t *testing.T) {
 	}
 }
 
+func TestDomainFilterMatchParentRegex(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		regex          string
+		regexExclusion string
+		domain         string
+		want           bool
+	}{
+		{
+			name:   "inclusion regex matches parent of anchored name",
+			regex:  `^a\.example\.com$`,
+			domain: "example.com",
+			want:   true,
+		},
+		{
+			name:   "inclusion regex matches ancestor of anchored name",
+			regex:  `^a\.example\.com$`,
+			domain: "com",
+			want:   true,
+		},
+		{
+			name:   "inclusion regex rejects unrelated domain",
+			regex:  `^a\.example\.com$`,
+			domain: "unrelated.org",
+			want:   false,
+		},
+		{
+			name:   "inclusion regex does not treat the matching name as its own parent",
+			regex:  `^a\.example\.com$`,
+			domain: "a.example.com",
+			want:   false,
+		},
+		{
+			name:   "inclusion regex rejects sibling domain",
+			regex:  `^a\.example\.com$`,
+			domain: "b.example.com",
+			want:   false,
+		},
+		{
+			name:   "inclusion regex rejects child of the matching name",
+			regex:  `^a\.example\.com$`,
+			domain: "sub.a.example.com",
+			want:   false,
+		},
+		{
+			name:   "inclusion regex parent with trailing dot",
+			regex:  `^a\.example\.com$`,
+			domain: "example.com.",
+			want:   true,
+		},
+		{
+			name:   "inclusion regex parent is case-insensitive after normalization",
+			regex:  `^a\.example\.com$`,
+			domain: "Example.COM",
+			want:   true,
+		},
+		{
+			name:   "inclusion regex itself remains case-sensitive",
+			regex:  `^A\.example\.com$`,
+			domain: "example.com",
+			want:   false,
+		},
+		{
+			name:   "suffix inclusion regex matches parent zone",
+			regex:  `\.example\.com$`,
+			domain: "example.com",
+			want:   true,
+		},
+		{
+			name:   "suffix inclusion regex matches parent of nested zone",
+			regex:  `\.example\.com$`,
+			domain: "foo.example.com",
+			want:   true,
+		},
+		{
+			name:   "suffix inclusion regex rejects unrelated parent",
+			regex:  `\.example\.com$`,
+			domain: "example.org",
+			want:   false,
+		},
+		{
+			name:           "exclusion regex rejects excluded domain",
+			regexExclusion: `^internal\.example\.com$`,
+			domain:         "internal.example.com",
+			want:           false,
+		},
+		{
+			name:           "exclusion regex rejects excluded domain with trailing dot",
+			regexExclusion: `^internal\.example\.com$`,
+			domain:         "internal.example.com.",
+			want:           false,
+		},
+		{
+			name:           "exclusion-only regex accepts domain that is not excluded",
+			regexExclusion: `^internal\.example\.com$`,
+			domain:         "example.com",
+			want:           true,
+		},
+		{
+			name:           "exclusion-only regex accepts unrelated domain",
+			regexExclusion: `^internal\.example\.com$`,
+			domain:         "unrelated.org",
+			want:           true,
+		},
+		{
+			name:           "combined regex accepts parent of included name",
+			regex:          `^a\.example\.com$`,
+			regexExclusion: `^blocked\.example\.com$`,
+			domain:         "example.com",
+			want:           true,
+		},
+		{
+			name:           "combined regex rejects excluded parent domain",
+			regex:          `\.example\.com$`,
+			regexExclusion: `^example\.com$`,
+			domain:         "example.com",
+			want:           false,
+		},
+		{
+			name:           "combined regex rejects unrelated domain",
+			regex:          `^a\.example\.com$`,
+			regexExclusion: `^internal\.`,
+			domain:         "unrelated.org",
+			want:           false,
+		},
+		{
+			name:           "combined regex rejects parent excluded by pattern",
+			regex:          `\.prod\.example\.com$`,
+			regexExclusion: `^example\.com$`,
+			domain:         "example.com",
+			want:           false,
+		},
+		{
+			name:   "empty regex filters keep match-all parent behavior",
+			domain: "example.com",
+			want:   true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var include, exclude *regexp.Regexp
+			if tt.regex != "" {
+				include = regexp.MustCompile(tt.regex)
+			}
+			if tt.regexExclusion != "" {
+				exclude = regexp.MustCompile(tt.regexExclusion)
+			}
+
+			var domainFilter *DomainFilter
+			if tt.regex == "" && tt.regexExclusion == "" {
+				domainFilter = NewDomainFilter(nil)
+			} else {
+				domainFilter = NewRegexDomainFilter(include, exclude)
+			}
+
+			assert.Equal(t, tt.want, domainFilter.MatchParent(tt.domain))
+
+			if tt.regex == "" && tt.regexExclusion == "" {
+				return
+			}
+
+			serialized := map[string]string{}
+			if tt.regex != "" {
+				serialized["regexInclude"] = tt.regex
+			}
+			if tt.regexExclusion != "" {
+				serialized["regexExclude"] = tt.regexExclusion
+			}
+			deserialized := deserialize(t, serialized)
+			assert.Equal(t, tt.want, deserialized.MatchParent(tt.domain), "deserialized")
+		})
+	}
+}
+
+func TestDomainFilterMatchParentPlainAndEmptyUnchanged(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		include []string
+		exclude []string
+		domain  string
+		want    bool
+	}{
+		{
+			name:    "plain include matches parent zone",
+			include: []string{"a.example.com"},
+			domain:  "example.com",
+			want:    true,
+		},
+		{
+			name:    "plain include rejects unrelated zone",
+			include: []string{"a.example.com"},
+			domain:  "unrelated.org",
+			want:    false,
+		},
+		{
+			name:    "plain include does not treat the filter domain as its own parent",
+			include: []string{"example.com"},
+			domain:  "example.com",
+			want:    false,
+		},
+		{
+			name:    "plain exclusion rejects excluded parent candidate",
+			include: []string{"example.com"},
+			exclude: []string{"excluded.example.com"},
+			domain:  "excluded.example.com",
+			want:    false,
+		},
+		{
+			name:   "empty include list matches every parent candidate",
+			domain: "example.com",
+			want:   true,
+		},
+		{
+			name:    "plain parent match ignores trailing dot",
+			include: []string{"a.example.com"},
+			domain:  "example.com.",
+			want:    true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			domainFilter := NewDomainFilterWithExclusions(tt.include, tt.exclude)
+			assert.Equal(t, tt.want, domainFilter.MatchParent(tt.domain))
+		})
+	}
+}
+
 func TestSimpleDomainFilterWithExclusion(t *testing.T) {
 	test := []struct {
 		domainFilter    []string

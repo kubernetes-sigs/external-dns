@@ -264,9 +264,14 @@ func (df *DomainFilter) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MatchParent reports whether domain is a parent of a name accepted by the filter.
+// Regex filters take precedence over the plain include/exclude lists, matching Match.
 func (df *DomainFilter) MatchParent(domain string) bool {
 	if df == nil {
 		return true // nil filter matches everything
+	}
+	if regexFilterConfigured(df.regex, df.regexExclusion) {
+		return matchRegexParent(df.regex, df.regexExclusion, domain)
 	}
 	if matchFilter(df.exclude, domain, false) {
 		return false
