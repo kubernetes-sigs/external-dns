@@ -216,6 +216,21 @@ func TestPTRSource_IPv6(t *testing.T) {
 	assert.Equal(t, endpoint.RecordTypePTR, result[1].RecordType)
 }
 
+func TestPTRSource_OptOutDualStack(t *testing.T) {
+	endpoints := endpoint.EndpointsForHostname("a.example.org", endpoint.Targets{"1.2.3.4", "2001:db8::1"}, 0,
+		endpoint.ProviderSpecific{
+			{Name: endpoint.ProviderSpecificRecordType, Value: ""},
+			{Name: "cloudflare/proxied", Value: "true"},
+		}, "", "")
+
+	got, err := NewPTRSource(testutils.NewMockSource(endpoints...), true).Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, ep := range got {
+		assert.Equal(t, endpoint.ProviderSpecific{{Name: "cloudflare/proxied", Value: "true"}}, ep.ProviderSpecific, ep.RecordType)
+	}
+}
+
 func TestPTRSource_AddEventHandler(t *testing.T) {
 	mockSource := testutils.NewMockSource()
 
