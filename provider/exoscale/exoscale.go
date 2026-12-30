@@ -220,7 +220,9 @@ func (ep *ExoscaleProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, 
 		}
 
 		for _, record := range records {
-			if string(record.Type) != endpoint.RecordTypeA && string(record.Type) != endpoint.RecordTypeCNAME && string(record.Type) != endpoint.RecordTypeTXT {
+			switch string(record.Type) {
+			case endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME, endpoint.RecordTypeTXT:
+			default:
 				continue
 			}
 

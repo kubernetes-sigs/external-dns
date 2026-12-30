@@ -1658,6 +1658,12 @@ func TestAWSChangesByZones(t *testing.T) {
 				Name: aws.String("wambo.bar.example.org"), TTL: aws.Int64(20),
 			},
 		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
+			},
+		},
 	}
 
 	zones := map[string]*profiledZone{
@@ -1706,6 +1712,12 @@ func TestAWSChangesByZones(t *testing.T) {
 			Action: route53types.ChangeActionDelete,
 			ResourceRecordSet: &route53types.ResourceRecordSet{
 				Name: aws.String("wambo.foo.example.org"), TTL: aws.Int64(10),
+			},
+		},
+		{
+			Action: route53types.ChangeActionCreate,
+			ResourceRecordSet: &route53types.ResourceRecordSet{
+				Name: aws.String("quux.Foo.Example.ORG"), TTL: aws.Int64(3),
 			},
 		},
 	})
@@ -2963,6 +2975,8 @@ func TestAWSSuitableZones(t *testing.T) {
 		"example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-org-private"), Name: aws.String("example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
 		// Private subdomain
 		"bar-example-org-private": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("bar-example-org-private"), Name: aws.String("bar.example.org."), Config: &route53types.HostedZoneConfig{PrivateZone: true}}},
+		// Public domain with a mixed-case name
+		"example-com": {profile: defaultAWSProfile, zone: &route53types.HostedZone{Id: aws.String("example-com"), Name: aws.String("Example.COM.")}},
 	}
 
 	for _, tc := range []struct {
@@ -2979,6 +2993,13 @@ func TestAWSSuitableZones(t *testing.T) {
 		{"foo.bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
 		{"foo.example.org.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
 		{"foo.kubernetes.io.", nil},
+
+		// DNS names are case-insensitive
+		{"foo.Example.ORG.", []*profiledZone{zones["example-org-private"], zones["example-org"]}},
+		{"Foo.Bar.example.org.", []*profiledZone{zones["example-org-private"], zones["bar-example-org-private"], zones["bar-example-org"]}},
+		{"foo.example.com.", []*profiledZone{zones["example-com"]}},
+		{"Foo.Example.COM.", []*profiledZone{zones["example-com"]}},
+		{"example.com.", []*profiledZone{zones["example-com"]}},
 	} {
 		suitableZones := suitableZones(tc.hostname, zones)
 		sort.Slice(suitableZones, func(i, j int) bool {
@@ -4123,4 +4144,40 @@ func TestAWSProvider_adjustEndpointAndNewAaaaIfNeeded(t *testing.T) {
 				"actual and expected AAAA endpoints don't match. %+v:%+v", aaaa, tt.expectedAaaa)
 		})
 	}
+}
+
+func TestAWSCanonicalHostedZoneEuropeanSovereignCloud(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		hostname string
+		expected string
+	}{
+		{
+			name:     "application load balancer",
+			hostname: "k8s-default-app-1234567890.eusc-de-east-1.elb.amazonaws.eu",
+			expected: "Z0848868QWAJZ5VHWSVJ",
+		},
+		{
+			name:     "network load balancer",
+			hostname: "k8s-traefik-traefik-0123456789abcdef.elb.eusc-de-east-1.amazonaws.eu",
+			expected: "Z083927214YZ13IELVBCU",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, canonicalHostedZone(tc.hostname))
+		})
+	}
+}
+
+func TestAWSCanonicalHostedZoneNotExistEuropeanSovereignCloud(t *testing.T) {
+	var buf bytes.Buffer
+	previousOutput := log.StandardLogger().Out
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+
+	host := "foo.elb.eusc-xx-west-9.amazonaws.eu"
+	zone := canonicalHostedZone(host)
+
+	assert.Empty(t, zone, "no canonical zone should be returned for an unknown region")
+	assert.Containsf(t, buf.String(), "Could not find canonical hosted zone for domain", host)
 }

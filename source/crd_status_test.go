@@ -148,23 +148,33 @@ func TestCRDSourceAcceptedCondition(t *testing.T) {
 			wantMessagePart: "1 endpoint(s) accepted",
 		},
 		{
-			title: "CNAME without targets is reported without the --default-targets hint",
+			title: "CNAME without targets is reported without --default-targets",
 			endpoints: []*endpoint.Endpoint{
 				{DNSName: "example.org", RecordType: endpoint.RecordTypeCNAME},
 			},
 			wantStatus:      metav1.ConditionFalse,
 			wantReason:      apiv1alpha1.InvalidReason,
-			wantMessagePart: "spec.endpoints[0] (CNAME example.org): no targets: a CNAME record needs one target",
+			wantMessagePart: "spec.endpoints[0] (CNAME example.org): no targets: set targets, or start external-dns with --default-targets",
 		},
 		{
-			title: "CNAME without targets is reported even when --default-targets is set",
+			title: "CNAME without targets is accepted when --default-targets is set",
 			endpoints: []*endpoint.Endpoint{
 				{DNSName: "example.org", RecordType: endpoint.RecordTypeCNAME},
 			},
 			defaultTargets:  true,
+			wantStatus:      metav1.ConditionTrue,
+			wantReason:      apiv1alpha1.AcceptedReason,
+			wantMessagePart: "1 endpoint(s) accepted",
+		},
+		{
+			title: "DNAME without targets is reported even when --default-targets is set",
+			endpoints: []*endpoint.Endpoint{
+				{DNSName: "example.org", RecordType: endpoint.RecordTypeDNAME},
+			},
+			defaultTargets:  true,
 			wantStatus:      metav1.ConditionFalse,
 			wantReason:      apiv1alpha1.InvalidReason,
-			wantMessagePart: "spec.endpoints[0] (CNAME example.org): no targets: a CNAME record needs one target",
+			wantMessagePart: "spec.endpoints[0] (DNAME example.org): no targets: --default-targets does not fill DNAME records",
 		},
 		{
 			title: "targets are not checked when --force-default-targets replaces them",

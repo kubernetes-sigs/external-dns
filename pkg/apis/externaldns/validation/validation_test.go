@@ -542,6 +542,66 @@ func TestValidateCreatePTRWithPTRManagedPasses(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestValidateRecordTypes(t *testing.T) {
+	tests := []struct {
+		name        string
+		managed     []string
+		excluded    []string
+		expectedErr string
+	}{
+		{
+			name:     "known types",
+			managed:  []string{"A", "PTR", "TLSA"},
+			excluded: []string{"TXT"},
+		},
+		{
+			name:        "unknown managed type",
+			managed:     []string{"A", "CNMAE"},
+			expectedErr: `managed-record-types: Unsupported value: "CNMAE"`,
+		},
+		{
+			name:        "unknown excluded type",
+			managed:     []string{"A"},
+			excluded:    []string{"TXTT"},
+			expectedErr: `exclude-record-types: Unsupported value: "TXTT"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newValidConfig(t)
+			cfg.ManagedDNSRecordTypes = tt.managed
+			cfg.ExcludeDNSRecordTypes = tt.excluded
+
+			err := ValidateConfig(cfg)
+
+			if tt.expectedErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.expectedErr)
+		})
+	}
+}
+
+func TestValidateRecordTypesAfterParseFlags(t *testing.T) {
+	baseArgs := []string{"--source=service", "--provider=inmemory", "--policy=sync"}
+
+	t.Run("spellings normalised by ParseFlags are accepted", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cname, Txt", "--exclude-record-types=a")))
+
+		assert.NoError(t, ValidateConfig(cfg))
+	})
+
+	t.Run("a typo is still rejected", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cnmae")))
+
+		assert.ErrorContains(t, ValidateConfig(cfg), `managed-record-types: Unsupported value: "CNMAE"`)
+	})
+}
+
 func TestValidateNamespaces(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -630,24 +690,31 @@ func TestValidateHostnameConfig(t *testing.T) {
 
 func TestValidateTXTRegistryConfig(t *testing.T) {
 	tests := []struct {
-		name    string
-		prefix  string
-		suffix  string
-		wantErr bool
+		name       string
+		prefix     string
+		suffix     string
+		ownerID    string
+		oldID      string
+		wantFields []string
 	}{
-		{"neither set", "", "", false},
-		{"prefix only", "pre-", "", false},
-		{"suffix only", "", "-suf", false},
-		{"both set", "pre-", "-suf", true},
+		{"neither set", "", "", "", "", nil},
+		{"prefix only", "pre-", "", "", "", nil},
+		{"suffix only", "", "-suf", "", "", nil},
+		{"both set", "pre-", "-suf", "", "", []string{"txt-prefix"}},
+		{"migrate owner differs", "", "", "new", "old", nil},
+		{"migrate owner unset", "", "", "new", "", nil},
+		{"migrate owner equals owner id", "", "", "same", "same", []string{"migrate-from-txt-owner"}},
+		{"prefix and suffix set and migrate owner equals owner id", "pre-", "-suf", "same", "same", []string{"txt-prefix", "migrate-from-txt-owner"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &externaldns.Config{TXTPrefix: tt.prefix, TXTSuffix: tt.suffix}
-			if tt.wantErr {
-				require.NotEmpty(t, validateTXTRegistryConfig(cfg))
-			} else {
-				require.Empty(t, validateTXTRegistryConfig(cfg))
+			cfg := &externaldns.Config{TXTPrefix: tt.prefix, TXTSuffix: tt.suffix, TXTOwnerID: tt.ownerID, TXTOwnerOld: tt.oldID}
+			errs := validateTXTRegistryConfig(cfg)
+			var got []string
+			for _, e := range errs {
+				got = append(got, e.Field)
 			}
+			require.Equal(t, tt.wantFields, got)
 		})
 	}
 }
@@ -762,5 +829,48 @@ func TestValidateCRDSourceGVK(t *testing.T) {
 			cfg.CRDSourceKind = tt.kind
 			assert.Len(t, validateCRDSourceGVK(cfg), tt.wantErrs)
 		})
+	}
+}
+
+func TestValidateWebhookSource(t *testing.T) {
+	valid := [][]string{
+		{"http://localhost:8889"},
+		{"http://LOCALHOST:8889"},
+		{"http://localhost.:8889"},
+		{"http://127.1.2.3:8889/prefix"},
+		{"http://[::1]:8889"},
+		{"http://localhost:8889", "http://localhost:8890"},
+	}
+	for _, urls := range valid {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls, WebhookSourceTimeout: time.Second}
+		assert.Empty(t, validateWebhookSource(cfg), urls)
+	}
+
+	invalid := map[string][]string{
+		"the webhook source needs at least one URL":       nil,
+		"missing protocol scheme":                         {"://bad"},
+		"must use the http scheme":                        {"https://localhost:8889"},
+		"must point at a loopback host":                   {"http://10.0.0.1:8889"},
+		"must point at a loopback host (":                 {"http://webhook.svc:8889"},
+		"must point at a loopback host (localhost":        {"http://localhost.io:8889"},
+		"same webhook as an earlier URL (localhost:8889)": {"http://localhost:8889", "http://LOCALHOST:8889/other"},
+		"same webhook as an earlier URL (127.0.0.1:80)":   {"http://127.0.0.1", "http://127.0.0.1:80"},
+	}
+	for want, urls := range invalid {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: urls, WebhookSourceTimeout: time.Second}
+		errs := validateWebhookSource(cfg)
+		require.Len(t, errs, 1, urls)
+		assert.Contains(t, errs.ToAggregate().Error(), want, urls)
+	}
+
+	// Without the webhook source the flag keeps its default and is not checked.
+	cfg := &externaldns.Config{Sources: []string{"service"}, WebhookSourceURLs: []string{"https://example.com"}}
+	assert.Empty(t, validateWebhookSource(cfg))
+}
+
+func TestValidateWebhookSourceTimeout(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		cfg := &externaldns.Config{Sources: []string{"webhook"}, WebhookSourceURLs: []string{"http://localhost:8889"}, WebhookSourceTimeout: d}
+		assert.NotEmpty(t, validateWebhookSource(cfg), d)
 	}
 }

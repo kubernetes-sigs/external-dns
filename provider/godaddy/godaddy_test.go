@@ -455,3 +455,71 @@ func TestGoDaddyErrorResponse(t *testing.T) {
 
 	client.AssertExpectations(t)
 }
+
+func TestGoDaddyApexRecords(t *testing.T) {
+	const recordsURI = "/v1/domains/example.net/records"
+	apex := func(recordType, target string) []*endpoint.Endpoint {
+		return []*endpoint.Endpoint{endpoint.NewEndpoint(zoneNameExampleNet, recordType, target)}
+	}
+
+	tests := []struct {
+		name     string
+		existing []gdRecordField
+		changes  plan.Changes
+		method   string
+		args     []any
+	}{
+		{
+			name:    "create A",
+			changes: plan.Changes{Create: apex("A", "203.0.113.1")},
+			method:  "Patch",
+			args:    []any{recordsURI, []gdRecordField{{Name: "@", Type: "A", TTL: defaultTTL, Data: "203.0.113.1"}}},
+		},
+		{
+			name:    "create AAAA",
+			changes: plan.Changes{Create: apex("AAAA", "2001:db8::1")},
+			method:  "Patch",
+			args:    []any{recordsURI, []gdRecordField{{Name: "@", Type: "AAAA", TTL: defaultTTL, Data: "2001:db8::1"}}},
+		},
+		{
+			name:    "create TXT",
+			changes: plan.Changes{Create: apex("TXT", "v=spf1 -all")},
+			method:  "Patch",
+			args:    []any{recordsURI, []gdRecordField{{Name: "@", Type: "TXT", TTL: defaultTTL, Data: "v=spf1 -all"}}},
+		},
+		{
+			name:     "replace AAAA",
+			existing: []gdRecordField{{Name: "@", Type: "AAAA", TTL: defaultTTL, Data: "2001:db8::1"}},
+			changes:  plan.Changes{UpdateOld: apex("AAAA", "2001:db8::1"), UpdateNew: apex("AAAA", "2001:db8::2")},
+			method:   "Put",
+			args:     []any{recordsURI + "/AAAA/@", []gdReplaceRecordField{{Data: "2001:db8::2", TTL: defaultTTL}}},
+		},
+		{
+			name:     "delete AAAA",
+			existing: []gdRecordField{{Name: "@", Type: "AAAA", TTL: defaultTTL, Data: "2001:db8::1"}},
+			changes:  plan.Changes{Delete: apex("AAAA", "2001:db8::1")},
+			method:   "Delete",
+			args:     []any{recordsURI + "/AAAA/@"},
+		},
+		{
+			name:     "delete TXT",
+			existing: []gdRecordField{{Name: "@", Type: "TXT", TTL: defaultTTL, Data: "v=spf1 -all"}},
+			changes:  plan.Changes{Delete: apex("TXT", "v=spf1 -all")},
+			method:   "Delete",
+			args:     []any{recordsURI + "/TXT/@"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newMockGoDaddyClient(t)
+			p := &GDProvider{client: client}
+
+			client.On("Get", domainsURI).Return([]gdZone{{Domain: zoneNameExampleNet}}, nil).Once()
+			client.On("Get", recordsURI).Return(tt.existing, nil).Once()
+			client.On(tt.method, tt.args...).Return(nil, nil).Once()
+
+			require.NoError(t, p.ApplyChanges(t.Context(), &tt.changes))
+			client.AssertExpectations(t)
+		})
+	}
+}

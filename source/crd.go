@@ -154,13 +154,7 @@ func (cs *crdSource) validateEndpoints(dnsEndpoint *apiv1alpha1.DNSEndpoint) ([]
 			continue
 		}
 
-		if ep.RecordType == endpoint.RecordTypeMX {
-			// normalized, else it diffs against the provider's rendering
-			for i, target := range ep.Targets {
-				ep.Targets[i] = endpoint.NormalizeMXTarget(target)
-			}
-		}
-
+		normalizeTargets(ep)
 		if reason := cs.rejectionReason(ep); reason != "" {
 			log.Warnf("Endpoint %s/%s with DNSName %s rejected: %s",
 				dnsEndpoint.Namespace, dnsEndpoint.Name, ep.DNSName, reason)
@@ -181,22 +175,37 @@ func (cs *crdSource) validateEndpoints(dnsEndpoint *apiv1alpha1.DNSEndpoint) ([]
 // Endpoint.Validate), or Accepted would lie. Default targets apply in between.
 func (cs *crdSource) rejectionReason(ep *endpoint.Endpoint) string {
 	if len(ep.Targets) == 0 {
-		switch {
-		case ep.RecordType == endpoint.RecordTypeCNAME || ep.RecordType == endpoint.RecordTypeDNAME:
-			// MergeEndpoints drops these before the multi-source can fill them.
-			return fmt.Sprintf("no targets: a %s record needs one target", ep.RecordType)
-		case cs.defaultTargets:
+		if !cs.defaultTargets {
+			return "no targets: set targets, or start external-dns with --default-targets"
+		}
+		switch ep.RecordType {
+		case endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeCNAME:
 			return ""
 		}
-		return "no targets: set targets, or start external-dns with --default-targets"
+		return fmt.Sprintf("no targets: --default-targets does not fill %s records", ep.RecordType)
 	}
 	if cs.forceDefaultTargets {
 		return ""
 	}
+	return targetRejectionReason(ep)
+}
+
+// normalizeTargets rewrites targets into the form providers return, so the
+// plan does not diff an equivalent spelling against the live record.
+func normalizeTargets(ep *endpoint.Endpoint) {
+	if ep.RecordType == endpoint.RecordTypeMX {
+		for i, target := range ep.Targets {
+			ep.Targets[i] = endpoint.NormalizeMXTarget(target)
+		}
+	}
+}
+
+// targetRejectionReason explains why ep's targets cannot be planned, or returns
+// "". It covers what Endpoint.Validate would otherwise drop with only a log line.
+func targetRejectionReason(ep *endpoint.Endpoint) string {
 	if reason := illegalTargetReason(ep); reason != "" {
 		return reason
 	}
-
 	if err := ep.Validate(); err != nil {
 		return err.Error()
 	}

@@ -55,9 +55,12 @@ func EncryptText(text string, aesKey []byte, nonceEncoded string) (string, error
 		return "", err
 	}
 
-	nonce := make([]byte, standardGcmNonceSize)
-	if _, err = base64.StdEncoding.Decode(nonce, []byte(nonceEncoded)); err != nil {
+	nonce, err := base64.StdEncoding.DecodeString(nonceEncoded)
+	if err != nil {
 		return "", err
+	}
+	if len(nonce) != standardGcmNonceSize {
+		return "", fmt.Errorf("nonce must be %d bytes, got %d", standardGcmNonceSize, len(nonce))
 	}
 
 	data, err := compressData([]byte(text))
