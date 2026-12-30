@@ -860,6 +860,34 @@ func TestRfc2136ApplyChangesWithMixedCaseZone(t *testing.T) {
 	assert.Equal(t, "example.com.", stub.createMsgs[0].Question[0].Name)
 }
 
+func TestRfc2136ApplyChangesUsesMostSpecificZone(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		zoneNames []string
+		want      string
+	}{
+		{name: "parent zone with trailing dot", zoneNames: []string{"example.com.", "sub.example.com"}, want: "sub.example.com."},
+		{name: "root zone", zoneNames: []string{".", "com"}, want: "com."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newStub()
+			provider, err := createRfc2136StubProvider(stub, tt.zoneNames...)
+			require.NoError(t, err)
+
+			err = provider.ApplyChanges(t.Context(), &plan.Changes{
+				Create: []*endpoint.Endpoint{{
+					DNSName:    "www.sub.example.com",
+					RecordType: endpoint.RecordTypeA,
+					Targets:    []string{"192.0.2.1"},
+				}},
+			})
+			require.NoError(t, err)
+			require.Len(t, stub.createMsgs, 1)
+			assert.Equal(t, tt.want, stub.createMsgs[0].Question[0].Name)
+		})
+	}
+}
+
 // These tests use the foo.com and foobar.com zones and with filters set to both zones
 // createMsgs and updateMsgs need sorted when are used
 func TestRfc2136ApplyChangesWithZonesFilters(t *testing.T) {

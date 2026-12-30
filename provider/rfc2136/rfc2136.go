@@ -161,7 +161,7 @@ func newProvider(hosts []string, port int, zoneNames []string, insecure bool, ax
 
 	// Sort zones
 	sort.Slice(zoneNames, func(i, j int) bool {
-		return len(strings.Split(zoneNames[i], ".")) > len(strings.Split(zoneNames[j], "."))
+		return dns.CountLabel(zoneNames[i]) > dns.CountLabel(zoneNames[j])
 	})
 
 	var nameservers []string
