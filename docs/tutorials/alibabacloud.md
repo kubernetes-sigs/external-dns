@@ -88,10 +88,10 @@ authentication to the Alibaba Cloud Go SDK default credential chain:
    Metadata Service (`100.100.100.200`).
 5. **Credentials URI** — `ALIBABA_CLOUD_CREDENTIALS_URI`.
 
-When `--alibaba-cloud-config-file=""` is used, ExternalDNS resolves `regionId` from
-`ALIBABA_CLOUD_REGION_ID`, `ALIBABA_CLOUD_STS_REGION`, or the ECS Instance Metadata Service, and
-resolves `vpcId` (for `--alibaba-cloud-zone-type=private`) from the ECS Instance Metadata Service
-(or from a configuration file specifying `vpcId`).
+With `--alibaba-cloud-config-file=""`, `regionId` comes from `ALIBABA_CLOUD_REGION_ID`,
+`ALIBABA_CLOUD_STS_REGION` (injected by `ack-pod-identity-webhook`) or the ECS Instance Metadata
+Service, and `vpcId` (private zones only) from the metadata service. If the pod cannot reach it,
+use a configuration file with only `regionId` and `vpcId`.
 
 ### Configuring RRSA on ACK (Recommended)
 
@@ -114,11 +114,7 @@ ack-ram-tool rrsa associate-role \
   --create-role-if-not-exist
 ```
 
-3. Label the target namespace for webhook injection (`pod-identity.alibabacloud.com/injection: "on"`)
-   and annotate the `ServiceAccount` with `pod-identity.alibabacloud.com/role-name: external-dns-role`.
-   `ack-pod-identity-webhook` will automatically mount the projected OIDC token and inject
-   `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE`,
-   and `ALIBABA_CLOUD_STS_REGION`.
+3. Apply the [manifest changes for RRSA](#manifest-changes-for-rrsa).
 
 ## Set up a Alibaba Cloud DNS service or Private Zone service
 
