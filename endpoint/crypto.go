@@ -23,11 +23,29 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 )
 
 const standardGcmNonceSize = 12
+
+// ParseAESKey parses a 32-byte AES-256 key from either raw bytes or standard
+// base64-encoded bytes. A 32-byte input is treated as a raw key rather than
+// base64; an empty input is rejected. The returned 32-byte slice is always a
+// newly allocated copy that does not alias key.
+func ParseAESKey(key []byte) ([]byte, error) {
+	if len(key) == 32 {
+		return bytes.Clone(key), nil
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(string(key))
+	if err != nil || len(decoded) != 32 {
+		return nil, errors.New("the AES Encryption key must be 32 bytes long, in either plain text or base64-encoded format")
+	}
+
+	return decoded, nil
+}
 
 // GenerateNonce creates a random base64-encoded nonce of a fixed size.
 func GenerateNonce() (string, error) {

@@ -18,7 +18,6 @@ package txt
 
 import (
 	"context"
-	b64 "encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -155,18 +154,16 @@ func newRegistry(provider provider.Provider, txtPrefix, txtSuffix, ownerID strin
 		return nil, errors.New("owner id cannot be empty")
 	}
 
-	// TODO: encryption logic duplicated in DynamoDB registry; refactor into common utility function.
 	if len(txtEncryptAESKey) == 0 {
-		txtEncryptAESKey = nil
-	} else if len(txtEncryptAESKey) != 32 {
-		var err error
-		if txtEncryptAESKey, err = b64.StdEncoding.DecodeString(string(txtEncryptAESKey)); err != nil || len(txtEncryptAESKey) != 32 {
-			return nil, errors.New("the AES Encryption key must be 32 bytes long, in either plain text or base64-encoded format")
+		if txtEncryptEnabled {
+			return nil, errors.New("the AES Encryption key must be set when TXT record encryption is enabled")
 		}
-	}
-
-	if txtEncryptEnabled && txtEncryptAESKey == nil {
-		return nil, errors.New("the AES Encryption key must be set when TXT record encryption is enabled")
+		txtEncryptAESKey = nil
+	} else {
+		var err error
+		if txtEncryptAESKey, err = endpoint.ParseAESKey(txtEncryptAESKey); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(txtPrefix) > 0 && len(txtSuffix) > 0 {
