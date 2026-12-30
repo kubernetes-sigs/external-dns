@@ -178,7 +178,7 @@ metadata:
   name: nginx
   annotations:
     external-dns.kubernetes.io/hostname: example.com
-    external-dns.kubernetes.io/ttl: "120" #optional
+    external-dns.kubernetes.io/ttl: "600" #optional; lower values are raised to 600
 spec:
   selector:
     app: nginx

@@ -172,6 +172,19 @@ func (p *GDProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, error) 
 	return endpoints, nil
 }
 
+// AdjustEndpoints raises configured TTLs to the minimum that GoDaddy accepts. ApplyChanges
+// writes the raised value, so a lower desired TTL would differ from the record on every sync.
+func (p *GDProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
+	for _, ep := range endpoints {
+		if ep.RecordTTL.IsConfigured() && ep.RecordTTL < defaultTTL {
+			log.Warnf("GoDaddy: raising TTL of %s %s from %d to the minimum of %d", ep.DNSName, ep.RecordType, ep.RecordTTL, defaultTTL)
+			ep.RecordTTL = defaultTTL
+		}
+	}
+
+	return endpoints, nil
+}
+
 // ApplyChanges applies a given set of changes in a given zone.
 func (p *GDProvider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {
 	if countTargets(changes) == 0 {
