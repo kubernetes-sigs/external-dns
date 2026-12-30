@@ -24,7 +24,6 @@ import (
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/idna"
-	"sigs.k8s.io/external-dns/internal/sets"
 )
 
 // Plan can convert a list of desired and current records to a series of create,
@@ -207,8 +206,9 @@ func (p *Plan) Calculate() *Plan {
 func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 	changes := &Changes{}
 	var inSync []*endpoint.Endpoint
-	// A set, because one record can block both an update and a create.
-	foreign := sets.New[*endpoint.Endpoint]()
+	// Keyed by record, because one record can block both an update and a create,
+	// and a provider may return it more than once.
+	foreign := map[endpoint.EndpointKey]*endpoint.Endpoint{}
 
 	for key, row := range t.rows {
 		switch {
@@ -241,10 +241,10 @@ func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 		// delete candidate on every sync, which would keep the gauge non-zero.
 		for _, current := range changes.UpdateOld {
 			if !current.IsOwnedBy(p.OwnerID) {
-				foreign.Insert(current)
+				foreign[current.Key()] = current
 			}
 		}
-		for current := range foreign {
+		for _, current := range foreign {
 			recordOwnerMismatch(p.OwnerID, current)
 		}
 
@@ -263,7 +263,7 @@ func (p *Plan) appendTakenDNSNameChanges(
 	key planKey,
 	row *planTableRow,
 	inSync *[]*endpoint.Endpoint,
-	foreign sets.Set[*endpoint.Endpoint]) {
+	foreign map[endpoint.EndpointKey]*endpoint.Endpoint) {
 	// apply changes for each record type
 	rowChanges := p.calculatePlanTableRowChanges(t, key, row, inSync)
 	changes.Delete = append(changes.Delete, rowChanges.Delete...)
@@ -279,7 +279,7 @@ func (p *Plan) appendTakenDNSNameChanges(
 		for _, current := range row.current {
 			if !current.IsOwnedBy(p.OwnerID) {
 				ownersMatch = false
-				foreign.Insert(current)
+				foreign[current.Key()] = current
 				if log.IsLevelEnabled(log.DebugLevel) {
 					log.Debugf(`Skipping endpoint %v because owner id does not match for one or more items to create, found: "%s", required: "%s"`, current, current.Labels[endpoint.OwnerLabelKey], p.OwnerID)
 				}

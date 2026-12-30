@@ -147,6 +147,19 @@ func TestOwnerMismatchMetricUpdates(t *testing.T) {
 			expected: 1,
 		},
 		{
+			name:   "duplicate entries of a record blocking both an update and a create are counted once",
+			policy: &SyncPolicy{},
+			current: []*endpoint.Endpoint{
+				newRecord(endpoint.RecordTypeA, "192.0.2.10", "owner-b"),
+				newRecord(endpoint.RecordTypeA, "192.0.2.10", "owner-b"),
+			},
+			desired: []*endpoint.Endpoint{
+				desiredA,
+				newRecord(endpoint.RecordTypeAAAA, "2001:db8::1", ""),
+			},
+			expected: 1,
+		},
+		{
 			name:    "update of an owned record",
 			policy:  &SyncPolicy{},
 			current: []*endpoint.Endpoint{newRecord(endpoint.RecordTypeA, "192.0.2.10", "owner-a")},
