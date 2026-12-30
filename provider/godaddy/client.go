@@ -94,9 +94,9 @@ const (
 	// DefaultTimeout api requests after
 	DefaultTimeout = 180 * time.Second
 
-	// maxRateLimitWait is the longest time Do waits before retrying a rate-limited request.
-	// GoDaddy can ask for more than 20 minutes, which would block the whole reconcile loop,
-	// so longer waits are left to the next reconcile.
+	// maxRateLimitWait is the longest time Do waits, jitter included, before retrying a
+	// rate-limited request. GoDaddy can ask for more than 20 minutes, which would block
+	// the whole reconcile loop, so longer waits are left to the next reconcile.
 	maxRateLimitWait = 5 * time.Second
 )
 
@@ -266,7 +266,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		select {
 		case <-req.Context().Done():
 			return nil, req.Context().Err()
-		case <-time.After(wait + rateLimitJitter(wait)):
+		case <-time.After(min(wait+rateLimitJitter(wait), maxRateLimitWait)):
 		}
 
 		// The body was consumed by the previous attempt.
@@ -289,11 +289,12 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 }
 
 // rateLimitWait returns how long GoDaddy asks to wait before the next request.
-// GoDaddy sends RateLimit-Reset; Retry-After is kept as a fallback.
+// Retry-After is the wait GoDaddy documents for a 429. RateLimit-Reset, the time left
+// in the quota window, is the fallback for responses that only carry that one.
 func rateLimitWait(header http.Header) (time.Duration, bool) {
-	value := header.Get("RateLimit-Reset")
+	value := header.Get("Retry-After")
 	if value == "" {
-		value = header.Get("Retry-After")
+		value = header.Get("RateLimit-Reset")
 	}
 	seconds, err := strconv.ParseInt(value, 10, 0)
 	if err != nil || seconds < 0 {

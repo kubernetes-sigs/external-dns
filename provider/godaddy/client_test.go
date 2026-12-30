@@ -109,24 +109,21 @@ func TestClient_DoWhenRateLimited(t *testing.T) {
 		name         string
 		method       string
 		body         any
-		header       string
-		value        string
+		headers      map[string]string
 		wantStatus   int
 		wantAttempts int32
 	}{
 		{
-			name:         "waits for RateLimit-Reset and retries",
+			name:         "falls back to RateLimit-Reset",
 			method:       http.MethodGet,
-			header:       "RateLimit-Reset",
-			value:        "1",
+			headers:      map[string]string{"RateLimit-Reset": "1"},
 			wantStatus:   http.StatusOK,
 			wantAttempts: 2,
 		},
 		{
-			name:         "falls back to Retry-After",
+			name:         "retries at once when Retry-After is zero",
 			method:       http.MethodGet,
-			header:       "Retry-After",
-			value:        "0",
+			headers:      map[string]string{"Retry-After": "0"},
 			wantStatus:   http.StatusOK,
 			wantAttempts: 2,
 		},
@@ -134,16 +131,28 @@ func TestClient_DoWhenRateLimited(t *testing.T) {
 			name:         "sends the body again on retry",
 			method:       http.MethodPatch,
 			body:         []gdRecordField{{Name: "www", Type: "A", Data: "192.0.2.1", TTL: 600}},
-			header:       "RateLimit-Reset",
-			value:        "0",
+			headers:      map[string]string{"RateLimit-Reset": "0"},
 			wantStatus:   http.StatusOK,
 			wantAttempts: 2,
 		},
 		{
+			name:         "prefers Retry-After when both headers are present",
+			method:       http.MethodGet,
+			headers:      map[string]string{"Retry-After": "0", "RateLimit-Reset": "1399"},
+			wantStatus:   http.StatusOK,
+			wantAttempts: 2,
+		},
+		{
+			name:         "fails fast when Retry-After is above the cap",
+			method:       http.MethodGet,
+			headers:      map[string]string{"Retry-After": "30", "RateLimit-Reset": "0"},
+			wantStatus:   http.StatusTooManyRequests,
+			wantAttempts: 1,
+		},
+		{
 			name:         "fails fast when the reset is above the cap",
 			method:       http.MethodGet,
-			header:       "RateLimit-Reset",
-			value:        "1399",
+			headers:      map[string]string{"RateLimit-Reset": "1399"},
 			wantStatus:   http.StatusTooManyRequests,
 			wantAttempts: 1,
 		},
@@ -158,7 +167,9 @@ func TestClient_DoWhenRateLimited(t *testing.T) {
 				assert.NoError(t, err)
 				bodies = append(bodies, string(body))
 				if attempts.Add(1) == 1 {
-					w.Header().Set(tt.header, tt.value)
+					for name, value := range tt.headers {
+						w.Header().Set(name, value)
+					}
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = w.Write([]byte(`{"code": "TOO_MANY_REQUESTS", "message": "slow down"}`))
 					return
@@ -185,7 +196,7 @@ func TestClient_DoWhenRateLimited(t *testing.T) {
 
 			assert.Equal(t, tt.wantStatus, resp.StatusCode)
 			assert.Equal(t, tt.wantAttempts, attempts.Load())
-			assert.Less(t, time.Since(start), maxRateLimitWait+2*time.Second)
+			assert.Less(t, time.Since(start), maxRateLimitWait)
 			assert.Equal(t, tt.wantAttempts-1, transport.closed.Load(), "rate-limited responses must be closed before retrying")
 			for _, body := range bodies {
 				assert.Equal(t, bodies[0], body)
