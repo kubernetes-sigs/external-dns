@@ -135,10 +135,10 @@ func NewIstioVirtualServiceSource(
 	istioFactories.Start(ctx.Done())
 
 	// wait for the local caches to be populated.
-	if err := informers.WaitForCacheSyncAll(ctx, kubeFactories); err != nil {
+	if err := informers.WaitForCacheSyncAll(ctx, kubeFactories, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
-	if err := informers.WaitForCacheSyncAll(ctx, istioFactories); err != nil {
+	if err := informers.WaitForCacheSyncAll(ctx, istioFactories, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
 

@@ -114,7 +114,7 @@ func NewAmbassadorHostSource(
 	factories.Start(ctx.Done())
 
 	// wait for the local caches to be populated.
-	if err := informers.WaitForDynamicCacheSyncAll(ctx, factories); err != nil {
+	if err := informers.WaitForDynamicCacheSyncAll(ctx, factories, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
 

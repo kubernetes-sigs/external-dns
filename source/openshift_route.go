@@ -92,7 +92,7 @@ func NewOcpRouteSource(
 	factories.Start(ctx.Done())
 
 	// wait for the local caches to be populated.
-	if err := informers.WaitForCacheSyncAll(ctx, factories); err != nil {
+	if err := informers.WaitForCacheSyncAll(ctx, factories, cfg.CacheSyncTimeout()); err != nil {
 		return nil, err
 	}
 

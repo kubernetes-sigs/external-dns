@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/external-dns/pkg/crd"
 	"sigs.k8s.io/external-dns/source/annotations"
 	"sigs.k8s.io/external-dns/source/annotations/schema"
+	"sigs.k8s.io/external-dns/source/informers"
 	"sigs.k8s.io/external-dns/source/targetfrom"
 	"sigs.k8s.io/external-dns/source/template"
 )
@@ -81,6 +82,7 @@ type Config struct {
 	ServiceTypeFilter              []string
 	GlooNamespaces                 []string
 	KubeAPIRequestTimeout          time.Duration
+	KubeAPICacheSyncTimeout        time.Duration
 	KubeAPIQPS                     int
 	KubeAPIBurst                   int
 	DefaultTargets                 []string
@@ -170,6 +172,7 @@ func NewSourceConfig(cfg *externaldns.Config, opts ...OverrideConfigOption) (*Co
 		ServiceTypeFilter:              cfg.ServiceTypeFilter,
 		GlooNamespaces:                 cfg.GlooNamespaces,
 		KubeAPIRequestTimeout:          cfg.KubeAPIRequestTimeout,
+		KubeAPICacheSyncTimeout:        cfg.KubeAPICacheSyncTimeout,
 		KubeAPIQPS:                     cfg.KubeAPIQPS,
 		KubeAPIBurst:                   cfg.KubeAPIBurst,
 		DefaultTargets:                 cfg.DefaultTargets,
@@ -244,6 +247,16 @@ func (cfg *Config) EnsureTargetFrom(init func() *targetfrom.Resolver) *targetfro
 		}
 	})
 	return cfg.targetFrom
+}
+
+// CacheSyncTimeout returns the configured informer cache sync timeout,
+// falling back to informers.DefaultCacheSyncTimeout when unset (zero) in
+// zero-value Config structs. CLI validation rejects non-positive durations.
+func (cfg *Config) CacheSyncTimeout() time.Duration {
+	if cfg.KubeAPICacheSyncTimeout == 0 {
+		return informers.DefaultCacheSyncTimeout
+	}
+	return cfg.KubeAPICacheSyncTimeout
 }
 
 // Namespace returns the namespace watched by sources supporting a single one,

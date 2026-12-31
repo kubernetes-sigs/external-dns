@@ -180,7 +180,7 @@ func TestWaitForCacheSyncAll(t *testing.T) {
 				}
 			}
 
-			err := WaitForCacheSyncAll(t.Context(), factories)
+			err := WaitForCacheSyncAll(t.Context(), factories, DefaultCacheSyncTimeout)
 
 			if tt.expectedErr == "" {
 				require.NoError(t, err)
@@ -202,9 +202,9 @@ func TestWaitForDynamicCacheSyncAll(t *testing.T) {
 		})
 	}
 
-	require.NoError(t, WaitForDynamicCacheSyncAll(t.Context(), newFactories(true)))
+	require.NoError(t, WaitForDynamicCacheSyncAll(t.Context(), newFactories(true), DefaultCacheSyncTimeout))
 
-	err := WaitForDynamicCacheSyncAll(t.Context(), newFactories(false))
+	err := WaitForDynamicCacheSyncAll(t.Context(), newFactories(false), DefaultCacheSyncTimeout)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to sync")
 }
@@ -220,7 +220,7 @@ func TestWaitForCacheSyncAllWaitsInParallel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	require.NoError(t, WaitForCacheSyncAll(ctx, factories))
+	require.NoError(t, WaitForCacheSyncAll(ctx, factories, DefaultCacheSyncTimeout))
 }
 
 func TestInformersForNilCollection(t *testing.T) {
@@ -311,7 +311,7 @@ func TestInformersListIndexedAllAcrossNamespaces(t *testing.T) {
 	))
 
 	factories.Start(ctx.Done())
-	require.NoError(t, WaitForCacheSyncAll(ctx, factories))
+	require.NoError(t, WaitForCacheSyncAll(ctx, factories, DefaultCacheSyncTimeout))
 
 	services := ListIndexedAll[*corev1.Service](serviceInformers.Indexers()...)
 
@@ -336,7 +336,7 @@ func TestInformersMustAddEventHandlerOnEveryInformer(t *testing.T) {
 	serviceInformers.MustAddEventHandler(cache.ResourceEventHandlerFuncs{})
 
 	factories.Start(ctx.Done())
-	require.NoError(t, WaitForCacheSyncAll(ctx, factories))
+	require.NoError(t, WaitForCacheSyncAll(ctx, factories, DefaultCacheSyncTimeout))
 
 	for _, informer := range serviceInformers.All() {
 		assert.True(t, informer.Informer().HasSynced())

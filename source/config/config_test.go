@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,7 @@ import (
 
 	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/pkg/crd"
+	"sigs.k8s.io/external-dns/source/informers"
 	"sigs.k8s.io/external-dns/source/targetfrom"
 )
 
@@ -350,6 +352,29 @@ func TestConfig_EnsureTargetFrom_ConcurrentCallersSeeSameValue(t *testing.T) {
 	for i := 1; i < n; i++ {
 		assert.Same(t, results[0], results[i])
 	}
+}
+
+func TestConfig_CacheSyncTimeout(t *testing.T) {
+	t.Run("zero defaults to DefaultCacheSyncTimeout", func(t *testing.T) {
+		cfg := &Config{}
+		assert.Equal(t, informers.DefaultCacheSyncTimeout, cfg.CacheSyncTimeout())
+	})
+
+	t.Run("positive value is returned as-is", func(t *testing.T) {
+		cfg := &Config{KubeAPICacheSyncTimeout: 2 * time.Minute}
+		assert.Equal(t, 2*time.Minute, cfg.CacheSyncTimeout())
+	})
+
+	t.Run("negative value is preserved for caller rejection", func(t *testing.T) {
+		cfg := &Config{KubeAPICacheSyncTimeout: -5 * time.Second}
+		assert.Equal(t, -5*time.Second, cfg.CacheSyncTimeout())
+	})
+
+	t.Run("NewSourceConfig copies KubeAPICacheSyncTimeout", func(t *testing.T) {
+		srcCfg, err := NewSourceConfig(&externaldns.Config{KubeAPICacheSyncTimeout: 90 * time.Second})
+		require.NoError(t, err)
+		assert.Equal(t, 90*time.Second, srcCfg.CacheSyncTimeout())
+	})
 }
 
 func fakeCRDClient(t *testing.T) ctrlclient.Client {
