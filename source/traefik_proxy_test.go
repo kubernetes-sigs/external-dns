@@ -19,6 +19,7 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/external-dns/internal/testutils"
@@ -1139,4 +1140,95 @@ func TestTraefikIndexer(t *testing.T) {
 			assert.Len(t, endpoints, tt.expectedCount)
 		})
 	}
+}
+
+func TestTraefikIngressClassFilter(t *testing.T) {
+	t.Parallel()
+
+	route := func(gvr schema.GroupVersionResource, kind, name, specClass, annotationClass string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
+		u.SetAPIVersion(gvr.GroupVersion().String())
+		u.SetKind(kind)
+		u.SetNamespace(defaultTraefikNamespace)
+		u.SetName(name)
+		ann := map[string]string{
+			annotations.HostnameKey: name + ".example.com",
+			annotations.TargetKey:   "1.2.3.4",
+		}
+		if annotationClass != "" {
+			ann[IngressClassAnnotationKey] = annotationClass
+		}
+		u.SetAnnotations(ann)
+		if specClass != "" {
+			require.NoError(t, unstructured.SetNestedField(u.Object, specClass, "spec", "ingressClassName"))
+		}
+		return u
+	}
+	routes := []struct {
+		gvr schema.GroupVersionResource
+		obj *unstructured.Unstructured
+	}{
+		{ingressRouteGVR, route(ingressRouteGVR, "IngressRoute", "public", "traefik-public", "")},
+		{ingressRouteTCPGVR, route(ingressRouteTCPGVR, "IngressRouteTCP", "private", "traefik-private", "")},
+		{ingressRouteUDPGVR, route(ingressRouteUDPGVR, "IngressRouteUDP", "legacy", "", "traefik-public")},
+		{ingressRouteGVR, route(ingressRouteGVR, "IngressRoute", "spec-wins", "traefik-private", "traefik-public")},
+		{ingressRouteGVR, route(ingressRouteGVR, "IngressRoute", "unclassed", "", "")},
+	}
+
+	for _, tt := range []struct {
+		name              string
+		ingressClassNames []string
+		expected          []string
+	}{
+		{
+			name:     "no ingress class keeps every route",
+			expected: []string{"public", "private", "legacy", "spec-wins", "unclassed"},
+		},
+		{
+			name:              "spec class matches and annotation is the fallback",
+			ingressClassNames: []string{"traefik-public"},
+			expected:          []string{"public", "legacy"},
+		},
+		{
+			name:              "multiple ingress classes",
+			ingressClassNames: []string{"traefik-public", "traefik-private"},
+			expected:          []string{"public", "private", "legacy", "spec-wins"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fakeDynamicClient := fakeDynamic.NewSimpleDynamicClient(newTraefikScheme())
+			for _, r := range routes {
+				_, err := fakeDynamicClient.Resource(r.gvr).Namespace(defaultTraefikNamespace).Create(t.Context(), r.obj.DeepCopy(), metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			src, err := NewTraefikSource(t.Context(), fakeDynamicClient, fakeKube.NewSimpleClientset(), &config.Config{
+				Namespaces:        []string{defaultTraefikNamespace},
+				LabelFilter:       labels.Everything(),
+				IngressClassNames: tt.ingressClassNames,
+			})
+			require.NoError(t, err)
+
+			endpoints, err := src.Endpoints(t.Context())
+			require.NoError(t, err)
+			var got []string
+			for _, ep := range endpoints {
+				got = append(got, strings.TrimSuffix(ep.DNSName, ".example.com"))
+			}
+			assert.ElementsMatch(t, tt.expected, got)
+		})
+	}
+}
+
+func TestTraefikIngressClassConflictsWithAnnotationFilter(t *testing.T) {
+	t.Parallel()
+
+	_, err := NewTraefikSource(t.Context(), fakeDynamic.NewSimpleDynamicClient(newTraefikScheme()), fakeKube.NewSimpleClientset(), &config.Config{
+		AnnotationFilter:  parseAnnotationFilterOrNil("kubernetes.io/ingress.class=traefik"),
+		LabelFilter:       labels.Everything(),
+		IngressClassNames: []string{"traefik"},
+	})
+	require.ErrorContains(t, err, "mutually exclusive")
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
@@ -190,6 +191,9 @@ func NewTraefikSource(
 	kubeClient kubernetes.Interface,
 	cfg *config.Config,
 ) (Source, error) {
+	if err := validateIngressClassFilter(cfg); err != nil {
+		return nil, err
+	}
 	// Use shared informer to listen for add/update/delete of Host in the specified namespace.
 	// Set resync period to 0, to prevent processing when nothing has changed.
 	factories := informers.NewFactories(cfg.Namespaces, func(namespace string) dynamicinformer.DynamicSharedInformerFactory {
@@ -199,7 +203,10 @@ func NewTraefikSource(
 		informers.IndexSelectorWithAnnotationFilter(cfg.AnnotationFilter),
 		informers.IndexSelectorWithLabelSelector(cfg.LabelFilter),
 		informers.IndexSelectorWithAnnotationValidation(cfg.Schema.WithSource(types.TraefikProxy)),
-		informers.IndexSelectorWithConditions(annotations.IsControllerMatch[*unstructured.Unstructured]),
+		informers.IndexSelectorWithConditions(
+			annotations.IsControllerMatch[*unstructured.Unstructured],
+			traefikIngressClassMatcher(cfg.IngressClassNames),
+		),
 	)
 	forResource := func(gvr schema.GroupVersionResource) *informers.Informers[kubeinformers.GenericInformer] {
 		inf := informers.Map(factories, func(_ string, factory dynamicinformer.DynamicSharedInformerFactory) kubeinformers.GenericInformer {
@@ -750,6 +757,26 @@ func extractEndpoints[T interface {
 	}
 
 	return endpoints, nil
+}
+
+// traefikIngressClassMatcher runs at index time on the unstructured object, so
+// the typed route copies do not need an ingressClassName field. The annotation
+// fallback keeps routes written before Traefik 3.7 added the spec field working.
+func traefikIngressClassMatcher(classNames []string) func(*unstructured.Unstructured) bool {
+	return func(u *unstructured.Unstructured) bool {
+		if len(classNames) == 0 {
+			return true
+		}
+		className, _, _ := unstructured.NestedString(u.Object, "spec", "ingressClassName")
+		if className == "" {
+			className = u.GetAnnotations()[IngressClassAnnotationKey]
+		}
+		if slices.Contains(classNames, className) {
+			return true
+		}
+		log.Debugf("Discarding %s %s/%s because it does not match required ingress classes %v", u.GetKind(), u.GetNamespace(), u.GetName(), classNames)
+		return false
+	}
 }
 
 func getObjectFullName(obj any) string {
