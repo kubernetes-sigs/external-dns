@@ -811,17 +811,21 @@ func findMsgZone(ep *endpoint.Endpoint, zoneNames []string) string {
 func makeClient(r *rfc2136Provider, nameserver string) (*dns.Client, error) {
 	c := new(dns.Client)
 
-	// Remove port from nameserver
-	nameserver = strings.Split(nameserver, ":")[0]
-
 	if r.tlsConfig.UseTLS {
 		log.Debug("RFC2136 Connecting via TLS")
 		c.Net = "tcp-tls"
+
+		// Remove port from nameserver
+		host, _, err := net.SplitHostPort(nameserver)
+		if err != nil {
+			return nil, err
+		}
+
 		tlsConfig, err := tlsutils.NewTLSConfig(
 			r.tlsConfig.ClientCertFilePath,
 			r.tlsConfig.ClientCertKeyFilePath,
 			r.tlsConfig.CAFilePath,
-			nameserver, // Use the current nameserver
+			host, // Use the current nameserver
 			r.tlsConfig.SkipTLSVerify,
 			// Per RFC9103
 			tls.VersionTLS13,

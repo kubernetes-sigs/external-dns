@@ -549,6 +549,22 @@ ouB5ZN+05DzKCQhBekMnygQ=
 	}
 }
 
+// The server certificate is verified against ServerName, so it has to be the
+// configured host without the port and without the brackets of an IPv6 address.
+func TestRfc2136TLSServerName(t *testing.T) {
+	for _, host := range []string{"dns.example.com", "192.0.2.1", "2001:db8::1"} {
+		t.Run(host, func(t *testing.T) {
+			p, err := newProvider([]string{host}, 853, nil, true, false, "", "", "", false, &endpoint.DomainFilter{}, false, 0, false, "", "", "", 50, TLSConfig{UseTLS: true}, "", newStub())
+			require.NoError(t, err)
+			rawProvider := p.(*rfc2136Provider)
+
+			client, err := makeClient(rawProvider, rawProvider.nameservers[0])
+			require.NoError(t, err)
+			assert.Equal(t, host, client.TLSConfig.ServerName)
+		})
+	}
+}
+
 func TestRfc2136TLSConfigNoVerify(t *testing.T) {
 	stub := newStub()
 
