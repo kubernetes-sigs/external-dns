@@ -2689,3 +2689,38 @@ func TestOwnerIDMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestTXTRegistryRecordsCacheHitAndExpiry(t *testing.T) {
+	ctx := t.Context()
+	p := inmemory.NewInMemoryProvider()
+	require.NoError(t, p.CreateZone(testZone))
+	require.NoError(t, p.ApplyChanges(ctx, &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			newEndpointWithOwner("initial."+testZone, "192.0.2.1", endpoint.RecordTypeA, ""),
+		},
+	}))
+
+	r, err := newRegistry(p, "", "", "owner", time.Hour, "", []string{endpoint.RecordTypeA}, nil, false, nil, "")
+	require.NoError(t, err)
+
+	first, err := r.Records(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, findEndpoint(first, "initial."+testZone, endpoint.RecordTypeA))
+
+	// Bypass the registry: only a cache miss sees this record.
+	require.NoError(t, p.ApplyChanges(ctx, &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			newEndpointWithOwner("uncached."+testZone, "192.0.2.2", endpoint.RecordTypeA, ""),
+		},
+	}))
+
+	cached, err := r.Records(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, findEndpoint(cached, "uncached."+testZone, endpoint.RecordTypeA))
+
+	r.recordsCacheRefreshTime = time.Now().Add(-2 * time.Hour)
+
+	refreshed, err := r.Records(ctx)
+	require.NoError(t, err)
+	assert.NotNil(t, findEndpoint(refreshed, "uncached."+testZone, endpoint.RecordTypeA))
+}
