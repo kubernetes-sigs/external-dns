@@ -84,6 +84,21 @@ func newTestResolver(t *testing.T, objs ...*unstructured.Unstructured) (*Resolve
 	return r, client
 }
 
+func TestEventHandlerNotifiesOnResourceChanges(t *testing.T) {
+	var calls atomic.Int32
+	handler := eventHandler(func() { calls.Add(1) })
+	object := &unstructured.Unstructured{}
+
+	handler.OnAdd(object, false)
+	assert.Equal(t, int32(1), calls.Load(), "add should notify once")
+
+	handler.OnUpdate(object, object)
+	assert.Equal(t, int32(2), calls.Load(), "update should notify once")
+
+	handler.OnDelete(object)
+	assert.Equal(t, int32(3), calls.Load(), "delete should notify once")
+}
+
 func TestResolve(t *testing.T) {
 	gw := newObject(gatewayGVR, "Gateway", "istio-ingress", "central", map[string]any{
 		"addresses": []any{
