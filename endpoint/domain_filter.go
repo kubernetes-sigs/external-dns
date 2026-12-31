@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -223,11 +224,15 @@ func (df *DomainFilter) MarshalJSON() ([]byte, error) {
 			RegexExclude: exclude,
 		})
 	}
-	sort.Strings(df.Filters)
-	sort.Strings(df.exclude)
+	// Sort copies: marshaling must not reorder the filter that the rest of
+	// the process reads, and must not race with a concurrent Match.
+	filters := slices.Clone(df.Filters)
+	exclude := slices.Clone(df.exclude)
+	sort.Strings(filters)
+	sort.Strings(exclude)
 	return json.Marshal(domainFilterSerde{
-		Include: df.Filters,
-		Exclude: df.exclude,
+		Include: filters,
+		Exclude: exclude,
 	})
 }
 
