@@ -205,10 +205,12 @@ func (im *TXTRegistry) OwnerID() string {
 func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
 	im.domainFilter = im.provider.GetDomainFilter()
 
-	// existingTXTs is left untouched so that it keeps describing the records behind that cache.
-	if cached, ok := im.cachedRecords(); ok {
+	// If we have the zones cached AND we have refreshed the cache since the
+	// last given interval, then just use the cached results. existingTXTs is left
+	// untouched so that it keeps describing the records behind that cache.
+	if im.recordsCache != nil && time.Since(im.recordsCacheRefreshTime) < im.cacheInterval {
 		log.Debug("Using cached records.")
-		return cached, nil
+		return im.recordsCache, nil
 	}
 
 	// existingTXTs is only ever added to, so it has to be dropped before the read below repopulates it.
@@ -221,9 +223,107 @@ func (im *TXTRegistry) Records(ctx context.Context) ([]*endpoint.Endpoint, error
 		return nil, err
 	}
 
-	endpoints, labelMap := im.indexRecords(records)
-	im.applyLabels(endpoints, labelMap)
-	im.refreshRecordsCache(endpoints)
+	endpoints := []*endpoint.Endpoint{}
+
+	labelMap := map[endpoint.EndpointKey]endpoint.Labels{}
+
+	for _, record := range records {
+		if record.RecordType != endpoint.RecordTypeTXT {
+			endpoints = append(endpoints, record)
+			continue
+		}
+		// We simply assume that TXT records for the registry will always have only one target.
+		// If there are no targets (e.g for routing policy based records in google), direct targets will be empty
+		if len(record.Targets) == 0 {
+			log.Errorf("TXT record has no targets %s", record.DNSName)
+			continue
+		}
+		labels, err := endpoint.NewLabelsFromString(record.Targets[0], im.txtEncryptAESKey)
+		if errors.Is(err, endpoint.ErrInvalidHeritage) {
+			// if no heritage is found or it is invalid
+			// case when value of txt record cannot be identified
+			// record will not be removed as it will have empty owner
+			endpoints = append(endpoints, record)
+			continue
+		}
+
+		endpointName, recordType := im.mapper.ToEndpointName(record.DNSName)
+		key := endpoint.EndpointKey{
+			DNSName:       endpointName,
+			RecordType:    recordType,
+			SetIdentifier: record.SetIdentifier,
+		}
+		labelMap[key] = labels
+		im.existingTXTs.add(record)
+	}
+
+	for _, ep := range endpoints {
+		if ep.Labels == nil {
+			ep.Labels = endpoint.NewLabels()
+		}
+		dnsNameSplit := strings.Split(ep.DNSName, ".")
+		// If specified, replace a leading asterisk in the generated txt record name with some other string
+		if im.wildcardReplacement != "" && dnsNameSplit[0] == "*" {
+			dnsNameSplit[0] = im.wildcardReplacement
+		}
+		dnsName := strings.Join(dnsNameSplit, ".")
+		key := endpoint.EndpointKey{
+			DNSName:       dnsName,
+			RecordType:    ep.RecordType,
+			SetIdentifier: ep.SetIdentifier,
+		}
+
+		labels, labelsExist := labelMap[key]
+
+		// A ALIAS records used the legacy "cname-" prefix. Fall back to it so ownership
+		// survives migration to "a-", and report the stale record once. See issue #2903.
+		if isAliasARecord(ep) {
+			legacyKey := key
+			legacyKey.RecordType = endpoint.RecordTypeCNAME
+			if legacyLabels, ok := labelMap[legacyKey]; ok {
+				if !labelsExist {
+					labels, labelsExist = legacyLabels, true
+				}
+				im.warnObsoleteAliasTXT(dnsName)
+			}
+		}
+
+		// Handle both new and old registry format with the preference for the new one
+		if !labelsExist && ep.RecordType != endpoint.RecordTypeAAAA {
+			key.RecordType = ""
+			labels, labelsExist = labelMap[key]
+		}
+		if labelsExist {
+			maps.Copy(ep.Labels, labels)
+		}
+
+		if im.oldOwnerID != "" && im.oldOwnerID != im.ownerID && ep.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
+			ep.Labels[endpoint.OwnerLabelKey] = im.ownerID
+			// The rewrite makes UpdateOld equal UpdateNew; force the update so the TXT gets the new owner.
+			ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
+		}
+
+		// TODO: remove this migration logic in some future release
+		// Handle the migration of TXT records created before the new format (introduced in v0.12.0).
+		// The migration is done for the TXT records owned by this instance only.
+		if len(im.existingTXTs.entries) > 0 && ep.Labels[endpoint.OwnerLabelKey] == im.ownerID {
+			if plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
+				// Name only: rendering the value would encrypt every owned record's labels on each call.
+				if txtName, ok := im.txtRecordName(ep); ok && !im.existingTXTs.has(txtName, ep.SetIdentifier) {
+					// The provider drops a TXT outside its zones, so a forced update would repeat on every sync.
+					if !im.txtOutsideZones(ep.DNSName, txtName) {
+						ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
+					}
+				}
+			}
+		}
+	}
+
+	// Update the cache.
+	if im.cacheInterval > 0 {
+		im.recordsCache = endpoints
+		im.recordsCacheRefreshTime = time.Now()
+	}
 
 	return endpoints, nil
 }
@@ -303,140 +403,6 @@ func (w onceWarner) warnf(format string, args ...any) {
 	}
 	w.seen.Insert(msg)
 	log.Warn(msg)
-}
-
-func (im *TXTRegistry) cachedRecords() ([]*endpoint.Endpoint, bool) {
-	if im.recordsCache != nil && time.Since(im.recordsCacheRefreshTime) < im.cacheInterval {
-		return im.recordsCache, true
-	}
-	return nil, false
-}
-
-// indexRecords splits provider records into non-ownership endpoints and ownership TXT labels,
-// recording matched TXT records in im.existingTXTs.
-func (im *TXTRegistry) indexRecords(records []*endpoint.Endpoint) ([]*endpoint.Endpoint, map[endpoint.EndpointKey]endpoint.Labels) {
-	endpoints := []*endpoint.Endpoint{}
-	labelMap := map[endpoint.EndpointKey]endpoint.Labels{}
-
-	for _, record := range records {
-		if record.RecordType != endpoint.RecordTypeTXT {
-			endpoints = append(endpoints, record)
-			continue
-		}
-		// We simply assume that TXT records for the registry will always have only one target.
-		// If there are no targets (e.g for routing policy based records in google), direct targets will be empty
-		if len(record.Targets) == 0 {
-			log.Errorf("TXT record has no targets %s", record.DNSName)
-			continue
-		}
-		labels, err := endpoint.NewLabelsFromString(record.Targets[0], im.txtEncryptAESKey)
-		if errors.Is(err, endpoint.ErrInvalidHeritage) {
-			// if no heritage is found or it is invalid
-			// case when value of txt record cannot be identified
-			// record will not be removed as it will have empty owner
-			endpoints = append(endpoints, record)
-			continue
-		}
-
-		endpointName, recordType := im.mapper.ToEndpointName(record.DNSName)
-		key := endpoint.EndpointKey{
-			DNSName:       endpointName,
-			RecordType:    recordType,
-			SetIdentifier: record.SetIdentifier,
-		}
-		labelMap[key] = labels
-		im.existingTXTs.add(record)
-	}
-
-	return endpoints, labelMap
-}
-
-func (im *TXTRegistry) applyLabels(endpoints []*endpoint.Endpoint, labelMap map[endpoint.EndpointKey]endpoint.Labels) {
-	for _, ep := range endpoints {
-		if ep.Labels == nil {
-			ep.Labels = endpoint.NewLabels()
-		}
-		if labels, ok := im.resolveEndpointLabels(ep, labelMap); ok {
-			maps.Copy(ep.Labels, labels)
-		}
-		im.migrateOwnerID(ep)
-		im.migrateTXTFormat(ep)
-	}
-}
-
-// txtOwnerKey must match the key that indexRecords builds from the TXT name.
-func (im *TXTRegistry) txtOwnerKey(ep *endpoint.Endpoint) endpoint.EndpointKey {
-	dnsNameSplit := strings.Split(ep.DNSName, ".")
-	// If specified, replace a leading asterisk in the generated txt record name with some other string
-	if im.wildcardReplacement != "" && dnsNameSplit[0] == "*" {
-		dnsNameSplit[0] = im.wildcardReplacement
-	}
-	return endpoint.EndpointKey{
-		DNSName:       strings.Join(dnsNameSplit, "."),
-		RecordType:    ep.RecordType,
-		SetIdentifier: ep.SetIdentifier,
-	}
-}
-
-func (im *TXTRegistry) resolveEndpointLabels(ep *endpoint.Endpoint, labelMap map[endpoint.EndpointKey]endpoint.Labels) (endpoint.Labels, bool) {
-	key := im.txtOwnerKey(ep)
-	labels, labelsExist := labelMap[key]
-
-	// A ALIAS records used the legacy "cname-" prefix. Fall back to it so ownership
-	// survives migration to "a-", and report the stale record once. See issue #2903.
-	if isAliasARecord(ep) {
-		legacyKey := key
-		legacyKey.RecordType = endpoint.RecordTypeCNAME
-		if legacyLabels, ok := labelMap[legacyKey]; ok {
-			if !labelsExist {
-				labels, labelsExist = legacyLabels, true
-			}
-			im.warnObsoleteAliasTXT(key.DNSName)
-		}
-	}
-
-	// Handle both new and old registry format with the preference for the new one
-	if !labelsExist && ep.RecordType != endpoint.RecordTypeAAAA {
-		key.RecordType = ""
-		labels, labelsExist = labelMap[key]
-	}
-	return labels, labelsExist
-}
-
-func (im *TXTRegistry) migrateOwnerID(ep *endpoint.Endpoint) {
-	if im.oldOwnerID != "" && im.oldOwnerID != im.ownerID && ep.Labels[endpoint.OwnerLabelKey] == im.oldOwnerID {
-		ep.Labels[endpoint.OwnerLabelKey] = im.ownerID
-		// The rewrite makes UpdateOld equal UpdateNew; force the update so the TXT gets the new owner.
-		ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
-	}
-}
-
-// migrateTXTFormat forces an update when an owned record is still missing its current-format
-// (post-v0.12.0) ownership TXT record.
-// TODO: remove this migration logic in some future release
-func (im *TXTRegistry) migrateTXTFormat(ep *endpoint.Endpoint) {
-	if len(im.existingTXTs.entries) == 0 || ep.Labels[endpoint.OwnerLabelKey] != im.ownerID {
-		return
-	}
-	if !plan.IsManagedRecord(ep.RecordType, im.managedRecordTypes, im.excludeRecordTypes) {
-		return
-	}
-	// Name only: rendering the value would encrypt every owned record's labels on each call.
-	txtName, ok := im.txtRecordName(ep)
-	if !ok || im.existingTXTs.has(txtName, ep.SetIdentifier) {
-		return
-	}
-	// The provider drops a TXT outside its zones, so a forced update would repeat on every sync.
-	if !im.txtOutsideZones(ep.DNSName, txtName) {
-		ep.WithProviderSpecific(providerSpecificForceUpdate, "true")
-	}
-}
-
-func (im *TXTRegistry) refreshRecordsCache(endpoints []*endpoint.Endpoint) {
-	if im.cacheInterval > 0 {
-		im.recordsCache = endpoints
-		im.recordsCacheRefreshTime = time.Now()
-	}
 }
 
 // txtOutsideZones reports, and warns once, when the provider keeps dnsName but drops its ownership TXT txtName.
