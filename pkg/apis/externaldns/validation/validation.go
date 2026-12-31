@@ -263,7 +263,7 @@ func preValidateConfig(cfg *externaldns.Config) field.ErrorList {
 
 func validateConfigForProvider(cfg *externaldns.Config) field.ErrorList {
 	switch cfg.Provider {
-	case externaldns.ProviderAzure:
+	case externaldns.ProviderAzure, externaldns.ProviderAzureDNS, externaldns.ProviderAzurePrivate:
 		return validateConfigForAzure(cfg)
 	case externaldns.ProviderGoogle:
 		return validateConfigForGoogle(cfg)
