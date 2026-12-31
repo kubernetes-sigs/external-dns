@@ -107,7 +107,7 @@ $ az role assignment create --role "Private DNS Zone Contributor" --assignee <ap
 
 ## Throttling
 
-When the ExternalDNS managed zones list doesn't change frequently, one can set `--azure-zones-cache-duration` (zones list cache time-to-live). The zones list cache is disabled by default, with a value of 0s.
+When the ExternalDNS managed zones list doesn't change frequently, one can set `--azure-zones-cache-duration` (zones list cache time-to-live). With the default value of 0s, the zones list is cached for `--provider-cache-time`, and not cached when that is 0s too.
 Also, one can leverage the built-in retry policies of the Azure SDK. The flag --azure-maxretries-count can be specified in the manifest yaml to configure behavior. The default value of Azure SDK retry is 3.
 
 ## Deploy ExternalDNS

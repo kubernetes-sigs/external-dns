@@ -25,6 +25,9 @@ take a longer time to restore the deleted or modified record on the provider sid
 
 This option is enabled using the `--provider-cache-time=15m` command line argument, and turned off when `--provider-cache-time=0m`
 
+The AWS, Azure and Exoscale providers cache their zone list for the same time, unless their own `--*-zones-cache-duration` flag is set.
+A newly added zone is then picked up after at most that delay.
+
 ## Monitoring
 
 You can evaluate the behaviour of the cache thanks to the built-in metrics
@@ -52,7 +55,7 @@ to match the specific needs of your deployments, with the goal to reduce the num
   * `--aws-batch-change-size=1000` When using the AWS provider, set the maximum number of changes that will be applied in each batch.
   * `--aws-batch-change-size-bytes=32000` When using the AWS provider, set the maximum byte size that will be applied in each batch.
   * `--aws-batch-change-size-values=1000` When using the AWS provider, set the maximum total record values that will be applied in each batch.
-  * `--aws-zones-cache-duration=0s` When using the AWS provider, set the zones list cache TTL (0s to disable).
+  * `--aws-zones-cache-duration=0s` When using the AWS provider, set the zones list cache TTL (0s to use --provider-cache-time, disabled when both are 0s).
   * `--[no-]aws-zone-match-parent` Expand limit possible target by sub-domains
 * Cloudflare
   * `--cloudflare-dns-records-per-page=100` When using the Cloudflare provider, specify how many DNS records listed per page, max possible 5,000 (default: 100)

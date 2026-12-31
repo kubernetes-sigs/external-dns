@@ -1319,7 +1319,7 @@ Running several fast polling ExternalDNS instances in a given account can easily
   - `--aws-zone-type=public` only sync zones of this type `[public|private]`
   - `--aws-zone-tags=owner=k8s` only sync zones with this tag
 - If the list of zones managed by ExternalDNS doesn't change frequently, cache it by setting a TTL.
-  - `--aws-zones-cache-duration=3h` (default `0` - disabled)
+  - `--aws-zones-cache-duration=3h` (default `0` - follows `--provider-cache-time`, disabled when both are `0`)
 - Increase the number of changes applied to Route53 in each batch
   - `--aws-batch-change-size=4000` (default `1000`)
 - Increase the interval between changes
