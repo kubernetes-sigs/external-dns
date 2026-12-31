@@ -19,13 +19,14 @@ package pihole
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"sigs.k8s.io/external-dns/endpoint"
 )
@@ -166,204 +167,111 @@ func TestRetrieveNewTokenSpecialPassword(t *testing.T) {
 }
 
 func TestListRecords(t *testing.T) {
-	// Create a test server
+	responses := map[string]string{
+		"/api/config/dns/hosts": `{
+			"config": {
+				"dns": {
+					"hosts": [
+						"192.168.178.33 service1.example.com",
+						"192.168.178.34 service2.example.com",
+						"192.168.178.34 service3.example.com",
+						"192.168.178.35 service8.example.com",
+						"192.168.178.36 service8.example.com",
+						"fc00::1:192:168:1:1 service4.example.com",
+						"fc00::1:192:168:1:2 service5.example.com",
+						"fc00::1:192:168:1:3 service6.example.com",
+						"::ffff:192.168.20.3 service7.example.com",
+						"fc00::1:192:168:1:4 service9.example.com",
+						"fc00::1:192:168:1:5 service9.example.com",
+						"192.168.20.3 service7.example.com"
+					]
+				}
+			},
+			"took": 5
+		}`,
+		"/api/config/dns/cnameRecords": `{
+			"config": {
+				"dns": {
+					"cnameRecords": [
+						"source1.example.com,target1.domain.com,1000",
+						"source2.example.com,target2.domain.com,50",
+						"source3.example.com,target3.domain.com"
+					]
+				}
+			},
+			"took": 5
+		}`,
+	}
+
 	srvr := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/config/dns/hosts" && r.Method == http.MethodGet:
-
-			w.WriteHeader(http.StatusOK)
-			w.Header().Set("Content-Type", "application/json")
-
-			// Return A records
-			if _, err := w.Write([]byte(`{
-				"config": {
-					"dns": {
-						"hosts": [
-							"192.168.178.33 service1.example.com",
-							"192.168.178.34 service2.example.com",
-							"192.168.178.34 service3.example.com",
-							"192.168.178.35 service8.example.com",
-							"192.168.178.36 service8.example.com",
-							"fc00::1:192:168:1:1 service4.example.com",
-							"fc00::1:192:168:1:2 service5.example.com",
-							"fc00::1:192:168:1:3 service6.example.com",
-							"::ffff:192.168.20.3 service7.example.com",
-							"fc00::1:192:168:1:4 service9.example.com",
-							"fc00::1:192:168:1:5 service9.example.com",
-							"192.168.20.3 service7.example.com"
-						]
-					}
-				},
-				"took": 5
-			}`)); err != nil {
-				t.Fatal(err)
-			}
-		case r.URL.Path == "/api/config/dns/cnameRecords" && r.Method == http.MethodGet:
-
-			w.WriteHeader(http.StatusOK)
-			w.Header().Set("Content-Type", "application/json")
-
-			// Return A records
-			w.Write([]byte(`{
-				"config": {
-					"dns": {
-						"cnameRecords": [
-							"source1.example.com,target1.domain.com,1000",
-							"source2.example.com,target2.domain.com,50",
-							"source3.example.com,target3.domain.com"
-						]
-					}
-				},
-				"took": 5
-			}`))
-		default:
+		body, ok := responses[r.URL.Path]
+		if !ok || r.Method != http.MethodGet {
 			http.NotFound(w, r)
+			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(body))
+		assert.NoError(t, err)
 	})
-	defer srvr.Close()
+	t.Cleanup(srvr.Close)
 
-	// Create a client
-	cfg := PiholeConfig{
-		Server: srvr.URL,
-	}
-	cl, err := newPiholeClient(cfg)
-	if err != nil {
-		t.Fatal(err)
+	cl, err := newPiholeClient(PiholeConfig{Server: srvr.URL})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		recordType string
+		want       []*endpoint.Endpoint
+		wantErr    string
+	}{
+		{
+			name:       "A records",
+			recordType: endpoint.RecordTypeA,
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("service1.example.com", endpoint.RecordTypeA, "192.168.178.33"),
+				endpoint.NewEndpoint("service2.example.com", endpoint.RecordTypeA, "192.168.178.34"),
+				endpoint.NewEndpoint("service3.example.com", endpoint.RecordTypeA, "192.168.178.34"),
+				endpoint.NewEndpoint("service7.example.com", endpoint.RecordTypeA, "192.168.20.3"),
+				endpoint.NewEndpoint("service8.example.com", endpoint.RecordTypeA, "192.168.178.35", "192.168.178.36"),
+			},
+		},
+		{
+			name:       "AAAA records",
+			recordType: endpoint.RecordTypeAAAA,
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("service4.example.com", endpoint.RecordTypeAAAA, "fc00::1:192:168:1:1"),
+				endpoint.NewEndpoint("service5.example.com", endpoint.RecordTypeAAAA, "fc00::1:192:168:1:2"),
+				endpoint.NewEndpoint("service6.example.com", endpoint.RecordTypeAAAA, "fc00::1:192:168:1:3"),
+				endpoint.NewEndpoint("service7.example.com", endpoint.RecordTypeAAAA, "::ffff:192.168.20.3"),
+				endpoint.NewEndpoint("service9.example.com", endpoint.RecordTypeAAAA, "fc00::1:192:168:1:4", "fc00::1:192:168:1:5"),
+			},
+		},
+		{
+			name:       "CNAME records",
+			recordType: endpoint.RecordTypeCNAME,
+			want: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("source1.example.com", endpoint.RecordTypeCNAME, 1000, "target1.domain.com"),
+				endpoint.NewEndpointWithTTL("source2.example.com", endpoint.RecordTypeCNAME, 50, "target2.domain.com"),
+				endpoint.NewEndpoint("source3.example.com", endpoint.RecordTypeCNAME, "target3.domain.com"),
+			},
+		},
+		{
+			name:       "unsupported record type",
+			recordType: endpoint.RecordTypeNAPTR,
+			wantErr:    "unsupported record type: NAPTR",
+		},
 	}
 
-	// Ensure A records were parsed correctly
-	expected := []*endpoint.Endpoint{
-		{
-			DNSName: "service1.example.com",
-			Targets: []string{"192.168.178.33"},
-		},
-		{
-			DNSName: "service2.example.com",
-			Targets: []string{"192.168.178.34"},
-		},
-		{
-			DNSName: "service3.example.com",
-			Targets: []string{"192.168.178.34"},
-		},
-		{
-			DNSName: "service7.example.com",
-			Targets: []string{"192.168.20.3"},
-		},
-		{
-			DNSName: "service8.example.com",
-			Targets: []string{"192.168.178.35", "192.168.178.36"},
-		},
-	}
-	// Test retrieve A records unfiltered
-	arecs, err := cl.listRecords(t.Context(), endpoint.RecordTypeA)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	expectedMap := make(map[string]*endpoint.Endpoint)
-	for _, ep := range expected {
-		expectedMap[ep.DNSName] = ep
-	}
-	for _, rec := range arecs {
-		if ep, ok := expectedMap[rec.DNSName]; ok {
-			if cmp.Diff(ep.Targets, rec.Targets) != "" {
-				t.Errorf("Got invalid targets for %s: %v, expected: %v", rec.DNSName, rec.Targets, ep.Targets)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := cl.listRecords(t.Context(), tc.recordType)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
 			}
-		}
-	}
-
-	// Ensure AAAA records were parsed correctly
-	expected = []*endpoint.Endpoint{
-		{
-			DNSName: "service4.example.com",
-			Targets: []string{"fc00::1:192:168:1:1"},
-		},
-		{
-			DNSName: "service5.example.com",
-			Targets: []string{"fc00::1:192:168:1:2"},
-		},
-		{
-			DNSName: "service6.example.com",
-			Targets: []string{"fc00::1:192:168:1:3"},
-		},
-		{
-			DNSName: "service7.example.com",
-			Targets: []string{"::ffff:192.168.20.3"},
-		},
-		{
-			DNSName: "service9.example.com",
-			Targets: []string{"fc00::1:192:168:1:4", "fc00::1:192:168:1:5"},
-		},
-	}
-
-	// Test retrieve AAAA records unfiltered
-	arecs, err = cl.listRecords(t.Context(), endpoint.RecordTypeAAAA)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(arecs) != len(expected) {
-		t.Fatalf("Expected %d AAAA records returned, got: %d", len(expected), len(arecs))
-	}
-
-	expectedMap = make(map[string]*endpoint.Endpoint)
-	for _, ep := range expected {
-		expectedMap[ep.DNSName] = ep
-	}
-	for _, rec := range arecs {
-		if ep, ok := expectedMap[rec.DNSName]; ok {
-			if cmp.Diff(ep.Targets, rec.Targets) != "" {
-				t.Errorf("Got invalid targets for %s: %v, expected: %v", rec.DNSName, rec.Targets, ep.Targets)
-			}
-		}
-	}
-
-	// Ensure CNAME records were parsed correctly
-	expected = []*endpoint.Endpoint{
-		{
-			DNSName:   "source1.example.com",
-			Targets:   []string{"target1.domain.com"},
-			RecordTTL: 1000,
-		},
-		{
-			DNSName:   "source2.example.com",
-			Targets:   []string{"target2.domain.com"},
-			RecordTTL: 50,
-		},
-		{
-			DNSName: "source3.example.com",
-			Targets: []string{"target3.domain.com"},
-		},
-	}
-
-	// Test retrieve CNAME records unfiltered
-	cnamerecs, err := cl.listRecords(t.Context(), endpoint.RecordTypeCNAME)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cnamerecs) != len(expected) {
-		t.Fatalf("Expected %d CAME records returned, got: %d", len(expected), len(cnamerecs))
-	}
-
-	expectedMap = make(map[string]*endpoint.Endpoint)
-	for _, ep := range expected {
-		expectedMap[ep.DNSName] = ep
-	}
-	for _, rec := range arecs {
-		if ep, ok := expectedMap[rec.DNSName]; ok {
-			if cmp.Diff(ep.Targets, rec.Targets) != "" {
-				t.Errorf("Got invalid targets for %s: %v, expected: %v", rec.DNSName, rec.Targets, ep.Targets)
-			}
-		}
-	}
-
-	// Note: filtered tests are not needed since A/AAAA records are tested filtered already
-	// and cnameRecords have their own element
-
-	// unsupported type
-	_, err = cl.listRecords(t.Context(), endpoint.RecordTypeNAPTR)
-	if err == nil || err.Error() != fmt.Sprintf("unsupported record type: %s", endpoint.RecordTypeNAPTR) {
-		t.Fatal("Expected error for using unsupported record type")
+			require.NoError(t, err)
+			assertEndpointsEqual(t, got, tc.want)
+		})
 	}
 }
 
