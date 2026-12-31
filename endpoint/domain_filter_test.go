@@ -901,7 +901,9 @@ func TestDomainFilterMarshalConcurrentMatch(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, _ = json.Marshal(filter)
+			if _, err := json.Marshal(filter); err != nil {
+				t.Errorf("marshaling concurrently: %v", err)
+			}
 		}()
 		go func() {
 			defer wg.Done()
