@@ -93,6 +93,11 @@ const (
 
 	// DefaultTimeout api requests after
 	DefaultTimeout = 180 * time.Second
+
+	// maxRateLimitWait is the longest time Do waits, jitter included, before retrying a
+	// rate-limited request. GoDaddy can ask for more than 20 minutes, which would block
+	// the whole reconcile loop, so longer waits are left to the next reconcile.
+	maxRateLimitWait = 5 * time.Second
 )
 
 // Errors
@@ -243,29 +248,67 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	// In case of several clients behind NAT we still can hit rate limit
-	for i := 1; i < 3 && resp != nil && resp.StatusCode == http.StatusTooManyRequests; i++ {
-		retryAfter, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 0)
-		if err != nil {
-			log.Error("Rate-limited response did not contain a valid Retry-After header, quota likely exceeded")
+	for i := 1; i < 3 && resp.StatusCode == http.StatusTooManyRequests; i++ {
+		wait, ok := rateLimitWait(resp.Header)
+		if !ok {
+			log.Error("Rate-limited response did not contain a valid RateLimit-Reset or Retry-After header, quota likely exceeded")
+			break
+		}
+		if wait > maxRateLimitWait {
+			log.Warnf("GoDaddy rate limit resets in %s, not retrying before the next reconcile", wait)
 			break
 		}
 
-		jitter := rand.Int63n(retryAfter)
-		retryAfterSec := retryAfter + jitter/2
+		// The connection can only be reused once the body is read and closed.
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
 
-		sleepTime := time.Duration(retryAfterSec) * time.Second
-		time.Sleep(sleepTime)
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(min(wait+rateLimitJitter(wait), maxRateLimitWait)):
+		}
+
+		// The body was consumed by the previous attempt.
+		if req.GetBody != nil {
+			if req.Body, err = req.GetBody(); err != nil {
+				return nil, fmt.Errorf("rewinding request body for retry: %w", err)
+			}
+		}
 
 		c.Ratelimiter.Wait(req.Context())
 		resp, err = c.Client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("doing request after waiting for retry after: %w", err)
+			return nil, fmt.Errorf("doing request after waiting for rate limit reset: %w", err)
 		}
 	}
 	if c.Logger != nil {
 		c.Logger.LogResponse(resp)
 	}
 	return resp, nil
+}
+
+// rateLimitWait returns how long GoDaddy asks to wait before the next request.
+// Retry-After is the wait GoDaddy documents for a 429. RateLimit-Reset, the time left
+// in the quota window, is the fallback for responses that only carry that one.
+func rateLimitWait(header http.Header) (time.Duration, bool) {
+	value := header.Get("Retry-After")
+	if value == "" {
+		value = header.Get("RateLimit-Reset")
+	}
+	seconds, err := strconv.ParseInt(value, 10, 0)
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
+}
+
+// rateLimitJitter spreads retries of clients sharing the same quota, by up to half of the wait.
+func rateLimitJitter(wait time.Duration) time.Duration {
+	if wait <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int63n(int64(wait))) / 2
 }
 
 // CallAPI is the lowest level call helper. If needAuth is true,
