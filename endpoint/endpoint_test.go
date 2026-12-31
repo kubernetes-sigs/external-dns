@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	log "github.com/sirupsen/logrus"
@@ -1117,6 +1118,26 @@ func TestNewMXTarget(t *testing.T) {
 			expected:    nil,
 			expectError: true,
 		},
+		{
+			description: "Valid null MX record",
+			target:      "0 .",
+			expected:    &MXTarget{priority: 0, host: "."},
+		},
+		{
+			description: "Invalid MX record with empty label in host",
+			target:      "10 mail..example.com",
+			expectError: true,
+		},
+		{
+			description: "Invalid MX record with leading dot in host",
+			target:      "10 .example.com",
+			expectError: true,
+		},
+		{
+			description: "Invalid MX record with host label over 63 octets",
+			target:      "10 " + strings.Repeat("a", 64) + ".example.com",
+			expectError: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1179,6 +1200,21 @@ func TestNewSRVRecord(t *testing.T) {
 		{
 			description: "Invalid SRV record with missing dot for target host",
 			target:      "10 20 5060 service.example.com",
+			expectError: true,
+		},
+		{
+			description: "Invalid SRV record with empty label in target host",
+			target:      "10 5 5060 bad..example.com.",
+			expectError: true,
+		},
+		{
+			description: "Invalid SRV record with target host label over 63 octets",
+			target:      "10 5 5060 " + strings.Repeat("a", 64) + ".example.com.",
+			expectError: true,
+		},
+		{
+			description: "Invalid SRV record with two dots as target host",
+			target:      "10 5 5060 ..",
 			expectError: true,
 		},
 	}
@@ -1696,6 +1732,16 @@ func TestValidate_ErrorMessage(t *testing.T) {
 			name:    "SRV relative host",
 			ep:      Endpoint{DNSName: "_sip._udp.example.com", RecordType: RecordTypeSRV, Targets: Targets{"10 5 5060 sip.example.com"}},
 			wantErr: "target host does not end with a dot",
+		},
+		{
+			name:    "MX host with empty label",
+			ep:      Endpoint{DNSName: "example.com", RecordType: RecordTypeMX, Targets: Targets{"10 mail..example.com"}},
+			wantErr: `invalid MX record target "10 mail..example.com": host "mail..example.com" is not a valid domain name`,
+		},
+		{
+			name:    "SRV host with empty label",
+			ep:      Endpoint{DNSName: "_sip._udp.example.com", RecordType: RecordTypeSRV, Targets: Targets{"10 5 5060 bad..example.com."}},
+			wantErr: `invalid SRV record target "10 5 5060 bad..example.com.": target host "bad..example.com." is not a valid domain name`,
 		},
 		{
 			name:    "CNAME target with whitespace",

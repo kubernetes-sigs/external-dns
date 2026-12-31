@@ -768,6 +768,10 @@ func NewMXRecord(target string) (*MXTarget, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid MX record target %q: preference %q is not an integer between 0 and 65535", target, parts[0])
 	}
+	// The null MX "0 ." (RFC 7505) has the root as its host.
+	if parts[1] != "." && !isValidDomainName(parts[1]) {
+		return nil, fmt.Errorf("invalid MX record target %q: host %q is not a valid domain name", target, parts[1])
+	}
 
 	return &MXTarget{
 		priority: uint16(priority),
@@ -784,6 +788,10 @@ func NewSRVRecord(target string) (*SRVTarget, error) {
 	}
 	if !strings.HasSuffix(parts[3], ".") {
 		return nil, fmt.Errorf("invalid SRV record target %q: target host does not end with a dot", target)
+	}
+	// A host of "." means the service is not available (RFC 2782).
+	if parts[3] != "." && !isValidDomainName(parts[3]) {
+		return nil, fmt.Errorf("invalid SRV record target %q: target host %q is not a valid domain name", target, parts[3])
 	}
 
 	priority, err := strconv.ParseUint(parts[0], 10, 16)
