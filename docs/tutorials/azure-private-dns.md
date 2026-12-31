@@ -458,6 +458,7 @@ spec:
             name: nginx-svc-clusterip
             port:
               number: 80
+        path: /
         pathType: Prefix
 ```
 

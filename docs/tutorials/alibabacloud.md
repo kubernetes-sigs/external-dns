@@ -244,6 +244,7 @@ spec:
             name: foo
             port:
               number: 80
+        path: /
         pathType: Prefix
 ```
 

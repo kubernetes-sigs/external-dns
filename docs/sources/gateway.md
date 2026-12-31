@@ -34,8 +34,8 @@ The set of domain names from a \*Route is sourced from the following places:
 - Adds the hostnames from any `external-dns.kubernetes.io/hostname` annotation on the \*Route.
   This behavior is suppressed if the `--ignore-hostname-annotation` flag was specified.
 
-- If no endpoints were produced by the previous steps
-  or the `--combine-fqdn-annotation` flag was specified, then adds hostnames
+- If no hostnames were produced by the previous steps
+  or the `--combine-fqdn-annotation` flag was specified, adds hostnames
   generated from any `--fqdn-template` flag. Hostnames from `--fqdn-template`
   are published only when they match an attached listener's `hostname`; they
   take their targets from the Gateway listener addresses unless

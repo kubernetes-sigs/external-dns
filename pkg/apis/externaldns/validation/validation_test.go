@@ -542,6 +542,66 @@ func TestValidateCreatePTRWithPTRManagedPasses(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestValidateRecordTypes(t *testing.T) {
+	tests := []struct {
+		name        string
+		managed     []string
+		excluded    []string
+		expectedErr string
+	}{
+		{
+			name:     "known types",
+			managed:  []string{"A", "PTR", "TLSA"},
+			excluded: []string{"TXT"},
+		},
+		{
+			name:        "unknown managed type",
+			managed:     []string{"A", "CNMAE"},
+			expectedErr: `managed-record-types: Unsupported value: "CNMAE"`,
+		},
+		{
+			name:        "unknown excluded type",
+			managed:     []string{"A"},
+			excluded:    []string{"TXTT"},
+			expectedErr: `exclude-record-types: Unsupported value: "TXTT"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newValidConfig(t)
+			cfg.ManagedDNSRecordTypes = tt.managed
+			cfg.ExcludeDNSRecordTypes = tt.excluded
+
+			err := ValidateConfig(cfg)
+
+			if tt.expectedErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.expectedErr)
+		})
+	}
+}
+
+func TestValidateRecordTypesAfterParseFlags(t *testing.T) {
+	baseArgs := []string{"--source=service", "--provider=inmemory", "--policy=sync"}
+
+	t.Run("spellings normalised by ParseFlags are accepted", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cname, Txt", "--exclude-record-types=a")))
+
+		assert.NoError(t, ValidateConfig(cfg))
+	})
+
+	t.Run("a typo is still rejected", func(t *testing.T) {
+		cfg := externaldns.NewConfig()
+		require.NoError(t, cfg.ParseFlags(append(baseArgs, "--managed-record-types=cnmae")))
+
+		assert.ErrorContains(t, ValidateConfig(cfg), `managed-record-types: Unsupported value: "CNMAE"`)
+	})
+}
+
 func TestValidateNamespaces(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -630,24 +690,31 @@ func TestValidateHostnameConfig(t *testing.T) {
 
 func TestValidateTXTRegistryConfig(t *testing.T) {
 	tests := []struct {
-		name    string
-		prefix  string
-		suffix  string
-		wantErr bool
+		name       string
+		prefix     string
+		suffix     string
+		ownerID    string
+		oldID      string
+		wantFields []string
 	}{
-		{"neither set", "", "", false},
-		{"prefix only", "pre-", "", false},
-		{"suffix only", "", "-suf", false},
-		{"both set", "pre-", "-suf", true},
+		{"neither set", "", "", "", "", nil},
+		{"prefix only", "pre-", "", "", "", nil},
+		{"suffix only", "", "-suf", "", "", nil},
+		{"both set", "pre-", "-suf", "", "", []string{"txt-prefix"}},
+		{"migrate owner differs", "", "", "new", "old", nil},
+		{"migrate owner unset", "", "", "new", "", nil},
+		{"migrate owner equals owner id", "", "", "same", "same", []string{"migrate-from-txt-owner"}},
+		{"prefix and suffix set and migrate owner equals owner id", "pre-", "-suf", "same", "same", []string{"txt-prefix", "migrate-from-txt-owner"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &externaldns.Config{TXTPrefix: tt.prefix, TXTSuffix: tt.suffix}
-			if tt.wantErr {
-				require.NotEmpty(t, validateTXTRegistryConfig(cfg))
-			} else {
-				require.Empty(t, validateTXTRegistryConfig(cfg))
+			cfg := &externaldns.Config{TXTPrefix: tt.prefix, TXTSuffix: tt.suffix, TXTOwnerID: tt.ownerID, TXTOwnerOld: tt.oldID}
+			errs := validateTXTRegistryConfig(cfg)
+			var got []string
+			for _, e := range errs {
+				got = append(got, e.Field)
 			}
+			require.Equal(t, tt.wantFields, got)
 		})
 	}
 }

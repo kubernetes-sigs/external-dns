@@ -102,6 +102,7 @@ The source counts its requests in the `external_dns_webhook_source_endpoints_req
 
 ## Writing a webhook
 
+The contract is defined in the OpenAPI document [`api/webhook-source.yaml`](../../api/webhook-source.yaml).
 The media type is `application/external.dns.webhook.source+json;version=1`. It is distinct from the
 provider webhook's media type on purpose: a `--webhook-source-url` that points at a provider webhook,
 or the other way round, fails negotiation instead of misbehaving later. ExternalDNS parses the

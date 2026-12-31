@@ -442,7 +442,8 @@ This is helpful in scenarios such as:
 
 ## Tips
 
-- If `--fqdn-template` is specified, ExternalDNS ignores any `external-dns.kubernetes.io/hostname` annotations (unless `--combine-fqdn-annotation` is also set).
+- By default, template-generated DNS values are used only when the source does not provide values. The node source is an exception: without `--combine-fqdn-annotation`, the template replaces the node name.
+- Set `--combine-fqdn-annotation` to append template-generated DNS values to those provided by the source, including resource specifications and hostname annotations.
 - You must still ensure the resulting FQDN is valid and unique.
 - Since Go templates can be error-prone, test your template with simple examples before deploying. Mismatched field names or nil values (e.g., missing labels) will result in errors or skipped entries.
 
@@ -492,7 +493,7 @@ This highlights a limitation to be aware of when designing FQDN templates.
 > e.g. if the ingress name: foo and host: foo is created while fqdnTemplate={{.Name}}.bar.example.com then a dns record foo.bar.example.com should be created
 
 ```yml
-apiVersion: extensions/v1beta1
+apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: foo
@@ -502,9 +503,12 @@ spec:
     http:
       paths:
       - backend:
-          serviceName: foo
-          servicePort: 80
+          service:
+            name: foo
+            port:
+              number: 80
         path: /
+        pathType: Prefix
 ```
 
 ### Combining FQDN Template with Annotations

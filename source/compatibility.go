@@ -17,6 +17,7 @@ limitations under the License.
 package source
 
 import (
+	"slices"
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
@@ -37,16 +38,18 @@ const (
 // legacyEndpointsFromService tries to retrieve Endpoints from Services
 // annotated with legacy annotations.
 func legacyEndpointsFromService(svc *v1.Service, sc *serviceSource) ([]*endpoint.Endpoint, error) {
+	var endpoints []*endpoint.Endpoint
+	var err error
 	switch sc.compatibility {
 	case "mate":
-		return legacyEndpointsFromMateService(svc), nil
+		endpoints = legacyEndpointsFromMateService(svc)
 	case "molecule":
-		return legacyEndpointsFromMoleculeService(svc), nil
+		endpoints = legacyEndpointsFromMoleculeService(svc)
 	case "kops-dns-controller":
-		return legacyEndpointsFromDNSControllerService(svc, sc)
+		endpoints, err = legacyEndpointsFromDNSControllerService(svc, sc)
 	}
-
-	return []*endpoint.Endpoint{}, nil
+	// NewEndpoint returns nil for an invalid hostname, e.g. a label over 63 characters.
+	return slices.DeleteFunc(endpoints, func(ep *endpoint.Endpoint) bool { return ep == nil }), err
 }
 
 // legacyEndpointsFromMateService tries to retrieve Endpoints from Services

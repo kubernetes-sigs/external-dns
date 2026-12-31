@@ -669,6 +669,21 @@ func testServiceSourceEndpoints(t *testing.T) {
 			},
 		},
 		{
+			title:         "services annotated with legacy mate annotations skip a hostname with a label longer than 63 characters",
+			svcNamespace:  "testing",
+			svcName:       "foo",
+			svcType:       v1.ServiceTypeLoadBalancer,
+			compatibility: "mate",
+			labels:        map[string]string{},
+			annotations: map[string]string{
+				"zalando.org/dnsname": strings.Repeat("a", 64) + ".example.org",
+			},
+			externalIPs:        []string{},
+			lbs:                []string{"1.2.3.4", "lb.example.com"},
+			serviceTypesFilter: []string{},
+			expected:           []*endpoint.Endpoint{},
+		},
+		{
 			title:         "services annotated with legacy molecule annotations return CNAME endpoints for hostname load balancer targets in compatibility mode",
 			svcNamespace:  "testing",
 			svcName:       "foo",
@@ -686,6 +701,26 @@ func testServiceSourceEndpoints(t *testing.T) {
 			expected: []*endpoint.Endpoint{
 				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeCNAME, Targets: endpoint.Targets{"lb.example.com"}},
 				{DNSName: "bar.example.org", RecordType: endpoint.RecordTypeCNAME, Targets: endpoint.Targets{"lb.example.com"}},
+			},
+		},
+		{
+			title:         "services annotated with legacy molecule annotations skip a hostname with a label longer than 63 characters",
+			svcNamespace:  "testing",
+			svcName:       "foo",
+			svcType:       v1.ServiceTypeLoadBalancer,
+			compatibility: "molecule",
+			labels: map[string]string{
+				"dns": "route53",
+			},
+			annotations: map[string]string{
+				"domainName": "foo.example.org, " + strings.Repeat("a", 64) + ".example.org",
+			},
+			externalIPs:        []string{},
+			lbs:                []string{"1.2.3.4", "lb.example.com"},
+			serviceTypesFilter: []string{},
+			expected: []*endpoint.Endpoint{
+				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"1.2.3.4"}},
+				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeCNAME, Targets: endpoint.Targets{"lb.example.com"}},
 			},
 		},
 		{
@@ -797,6 +832,24 @@ func testServiceSourceEndpoints(t *testing.T) {
 				{DNSName: "bar.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"1.2.3.4"}},
 				{DNSName: "internal.foo.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"1.2.3.4"}},
 				{DNSName: "internal.bar.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"1.2.3.4"}},
+			},
+		},
+		{
+			title:         "load balancer services annotated with DNS Controller annotations skip a hostname with a label longer than 63 characters",
+			svcNamespace:  "testing",
+			svcName:       "foo",
+			svcType:       v1.ServiceTypeLoadBalancer,
+			compatibility: "kops-dns-controller",
+			labels:        map[string]string{},
+			annotations: map[string]string{
+				kopsDNSControllerHostnameAnnotationKey: "foo.example.org, " + strings.Repeat("a", 64) + ".example.org",
+			},
+			externalIPs:        []string{},
+			lbs:                []string{"1.2.3.4", "lb.example.com"},
+			serviceTypesFilter: []string{},
+			expected: []*endpoint.Endpoint{
+				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"1.2.3.4"}},
+				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeCNAME, Targets: endpoint.Targets{"lb.example.com"}},
 			},
 		},
 		{
@@ -2422,6 +2475,60 @@ func TestServiceSourceNodePortServices(t *testing.T) {
 						{Type: v1.NodeExternalIP, Address: "54.10.11.2"},
 						{Type: v1.NodeInternalIP, Address: "10.0.1.2"},
 						{Type: v1.NodeInternalIP, Address: "2001:DB8::2"},
+					},
+				},
+			}},
+		},
+		{
+			title:            "node port services annotated with external DNS Controller annotations skip a hostname with a label longer than 63 characters",
+			svcNamespace:     "testing",
+			svcName:          "foo",
+			svcType:          v1.ServiceTypeNodePort,
+			svcTrafficPolicy: v1.ServiceExternalTrafficPolicyTypeCluster,
+			compatibility:    "kops-dns-controller",
+			labels:           map[string]string{},
+			annotations: map[string]string{
+				kopsDNSControllerHostnameAnnotationKey: "foo.example.org, " + strings.Repeat("a", 64) + ".example.org",
+			},
+			expected: []*endpoint.Endpoint{
+				{DNSName: "foo.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"54.10.11.1"}},
+			},
+			nodes: []*v1.Node{{
+				Name: "node1",
+				Labels: map[string]string{
+					"node-role.kubernetes.io/node": "",
+				},
+				Status: v1.NodeStatus{
+					Addresses: []v1.NodeAddress{
+						{Type: v1.NodeExternalIP, Address: "54.10.11.1"},
+						{Type: v1.NodeInternalIP, Address: "10.0.1.1"},
+					},
+				},
+			}},
+		},
+		{
+			title:            "node port services annotated with internal DNS Controller annotations skip a hostname with a label longer than 63 characters",
+			svcNamespace:     "testing",
+			svcName:          "foo",
+			svcType:          v1.ServiceTypeNodePort,
+			svcTrafficPolicy: v1.ServiceExternalTrafficPolicyTypeCluster,
+			compatibility:    "kops-dns-controller",
+			labels:           map[string]string{},
+			annotations: map[string]string{
+				kopsDNSControllerInternalHostnameAnnotationKey: "internal.foo.example.org, " + strings.Repeat("a", 64) + ".example.org",
+			},
+			expected: []*endpoint.Endpoint{
+				{DNSName: "internal.foo.example.org", RecordType: endpoint.RecordTypeA, Targets: endpoint.Targets{"10.0.1.1"}},
+			},
+			nodes: []*v1.Node{{
+				Name: "node1",
+				Labels: map[string]string{
+					"node-role.kubernetes.io/node": "",
+				},
+				Status: v1.NodeStatus{
+					Addresses: []v1.NodeAddress{
+						{Type: v1.NodeExternalIP, Address: "54.10.11.1"},
+						{Type: v1.NodeInternalIP, Address: "10.0.1.1"},
 					},
 				},
 			}},
