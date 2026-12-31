@@ -420,6 +420,42 @@ func TestAzureApplyChangesReturnsSoftError(t *testing.T) {
 	require.ErrorContains(t, err, "update failed")
 }
 
+func TestAzureApplyChangesInternationalizedHostname(t *testing.T) {
+	// Azure lists the zone by its punycode name, while the endpoints carry the
+	// Unicode form of the hostnames.
+	zonesClient := newMockZonesClient([]*dns.Zone{createMockZone("xn--bcher-kva.example", "/dnszones/xn--bcher-kva.example")})
+	recordsClient := mockRecordSetsClient{}
+	p := newAzureProvider(
+		endpoint.NewDomainFilter([]string{""}),
+		endpoint.NewDomainFilter([]string{""}),
+		provider.NewZoneIDFilter([]string{""}),
+		false,
+		"group",
+		"",
+		"",
+		&zonesClient,
+		&recordsClient,
+		3,
+	)
+
+	err := p.ApplyChanges(t.Context(), &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("bücher.example", endpoint.RecordTypeA, "1.2.3.4"),
+			endpoint.NewEndpoint("verylongsubdomain.bücher.example", endpoint.RecordTypeA, "1.2.3.5"),
+		},
+		Delete: []*endpoint.Endpoint{endpoint.NewEndpoint("www.bücher.example", endpoint.RecordTypeA, "1.2.3.6")},
+	})
+	require.NoError(t, err)
+
+	validateAzureEndpoints(t, recordsClient.deletedEndpoints, []*endpoint.Endpoint{
+		endpoint.NewEndpoint("www.xn--bcher-kva.example", endpoint.RecordTypeA, ""),
+	})
+	validateAzureEndpoints(t, recordsClient.updatedEndpoints, []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("xn--bcher-kva.example", endpoint.RecordTypeA, defaultTTL, "1.2.3.4"),
+		endpoint.NewEndpointWithTTL("verylongsubdomain.xn--bcher-kva.example", endpoint.RecordTypeA, defaultTTL, "1.2.3.5"),
+	})
+}
+
 func TestAzureApplyChangesDryRun(t *testing.T) {
 	recordsClient := mockRecordSetsClient{}
 

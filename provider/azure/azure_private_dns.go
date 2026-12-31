@@ -374,16 +374,7 @@ func (p *AzurePrivateDNSProvider) updateRecords(ctx context.Context, updated azu
 }
 
 func (p *AzurePrivateDNSProvider) recordSetNameForZone(zone string, endpoint *endpoint.Endpoint) string {
-	// Remove the zone from the record set
-	name := endpoint.DNSName
-	name = name[:len(name)-len(zone)]
-	name = strings.TrimSuffix(name, ".")
-
-	// For root, use @
-	if name == "" {
-		return "@"
-	}
-	return name
+	return relativeRecordSetName(endpoint.DNSName, zone)
 }
 
 func (p *AzurePrivateDNSProvider) newRecordSet(endpoint *endpoint.Endpoint) (privatedns.RecordSet, error) {

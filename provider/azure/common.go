@@ -21,10 +21,46 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	dns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/dns/armdns"
 	privatedns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns/v2"
+
+	"sigs.k8s.io/external-dns/internal/idna"
 )
+
+// relativeRecordSetName returns the name of dnsName relative to zone, as Azure
+// expects it in a record set name, with "@" for the zone apex.
+//
+// Azure lists internationalized zones by their ASCII (punycode) name, while an
+// endpoint can carry the Unicode form of the same hostname, so both are compared
+// in ASCII form. Labels that are already ASCII are left as they are.
+func relativeRecordSetName(dnsName, zone string) string {
+	name := asciiLabels(dnsName)
+	zone = asciiLabels(zone)
+	if strings.EqualFold(name, zone) {
+		return "@"
+	}
+	if suffix := "." + zone; len(name) > len(suffix) && strings.EqualFold(name[len(name)-len(suffix):], suffix) {
+		return name[:len(name)-len(suffix)]
+	}
+	return name
+}
+
+// asciiLabels converts each label of name that contains non-ASCII characters
+// to its punycode form.
+func asciiLabels(name string) string {
+	labels := strings.Split(name, ".")
+	for i, label := range labels {
+		if strings.IndexFunc(label, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
+			continue
+		}
+		if converted, err := idna.Profile.ToASCII(label); err == nil {
+			labels[i] = converted
+		}
+	}
+	return strings.Join(labels, ".")
+}
 
 // Helper function (shared with test code)
 func parseMxTarget[T dns.MxRecord | privatedns.MxRecord](mxTarget string) (T, error) {
