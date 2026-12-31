@@ -553,6 +553,7 @@ func (p coreDNSProvider) deleteEndpoints(ctx context.Context, endpoints []*endpo
 			return err
 		}
 		// Every target has its own etcd key, and randomPrefixLabel only names the last one read.
+		// skipLabels are metadata in the same map, so a target with one of those names has no prefix to read.
 		for _, target := range ep.Targets {
 			prefix := ep.Labels[target]
 			if prefix == "" || prefix == ep.Labels[randomPrefixLabel] || slices.Contains(skipLabels, target) {
