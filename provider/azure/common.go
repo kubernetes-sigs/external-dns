@@ -21,10 +21,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	dns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/dns/armdns"
 	privatedns "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/privatedns/armprivatedns/v2"
 )
+
+// txtChunkSize is the maximum length of a TXT character-string (RFC 1035).
+const txtChunkSize = 255
 
 // Helper function (shared with test code)
 func parseMxTarget[T dns.MxRecord | privatedns.MxRecord](mxTarget string) (T, error) {
@@ -43,4 +47,27 @@ func parseMxTarget[T dns.MxRecord | privatedns.MxRecord](mxTarget string) (T, er
 		Preference: new(int32(preference)),
 		Exchange:   new(exchange),
 	}, nil
+}
+
+func splitTXTValue(value string) []*string {
+	var chunks []*string
+	for len(value) > txtChunkSize {
+		n := txtChunkSize
+		for n > txtChunkSize-utf8.UTFMax && !utf8.RuneStart(value[n]) {
+			n--
+		}
+		chunks = append(chunks, new(value[:n]))
+		value = value[n:]
+	}
+	return append(chunks, new(value))
+}
+
+func joinTXTValue(chunks []*string) string {
+	var value strings.Builder
+	for _, chunk := range chunks {
+		if chunk != nil {
+			value.WriteString(*chunk)
+		}
+	}
+	return value.String()
 }
