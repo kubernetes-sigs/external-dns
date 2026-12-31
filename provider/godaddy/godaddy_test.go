@@ -333,71 +333,6 @@ func TestGoDaddyRecords(t *testing.T) {
 	client.AssertExpectations(t)
 }
 
-func TestGoDaddyAdjustEndpoints(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    []*endpoint.Endpoint
-		expected []*endpoint.Endpoint
-	}{
-		{
-			name: "TTLs below the minimum are raised for every record type",
-			input: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("a.example.net", endpoint.RecordTypeA, 120, "203.0.113.42", "203.0.113.43"),
-				endpoint.NewEndpointWithTTL("aaaa.example.net", endpoint.RecordTypeAAAA, 1, "2001:db8::1"),
-				endpoint.NewEndpointWithTTL("cname.example.net", endpoint.RecordTypeCNAME, defaultTTL-1, "example.org"),
-				endpoint.NewEndpointWithTTL("txt.example.net", endpoint.RecordTypeTXT, 300, "text"),
-			},
-			expected: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("a.example.net", endpoint.RecordTypeA, defaultTTL, "203.0.113.42", "203.0.113.43"),
-				endpoint.NewEndpointWithTTL("aaaa.example.net", endpoint.RecordTypeAAAA, defaultTTL, "2001:db8::1"),
-				endpoint.NewEndpointWithTTL("cname.example.net", endpoint.RecordTypeCNAME, defaultTTL, "example.org"),
-				endpoint.NewEndpointWithTTL("txt.example.net", endpoint.RecordTypeTXT, defaultTTL, "text"),
-			},
-		},
-		{
-			name: "TTLs at or above the minimum are kept",
-			input: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("min.example.net", endpoint.RecordTypeA, defaultTTL, "203.0.113.42"),
-				endpoint.NewEndpointWithTTL("above.example.net", endpoint.RecordTypeA, defaultTTL+1, "203.0.113.43"),
-			},
-			expected: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("min.example.net", endpoint.RecordTypeA, defaultTTL, "203.0.113.42"),
-				endpoint.NewEndpointWithTTL("above.example.net", endpoint.RecordTypeA, defaultTTL+1, "203.0.113.43"),
-			},
-		},
-		{
-			name: "unset TTL stays unset",
-			input: []*endpoint.Endpoint{
-				endpoint.NewEndpoint("unset.example.net", endpoint.RecordTypeA, "203.0.113.42"),
-			},
-			expected: []*endpoint.Endpoint{
-				endpoint.NewEndpoint("unset.example.net", endpoint.RecordTypeA, "203.0.113.42"),
-			},
-		},
-		{
-			name: "only the TTL below the minimum changes in a mixed list",
-			input: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("low.example.net", endpoint.RecordTypeA, 120, "203.0.113.42"),
-				endpoint.NewEndpointWithTTL("high.example.net", endpoint.RecordTypeA, 3600, "203.0.113.43"),
-				endpoint.NewEndpoint("unset.example.net", endpoint.RecordTypeA, "203.0.113.44"),
-			},
-			expected: []*endpoint.Endpoint{
-				endpoint.NewEndpointWithTTL("low.example.net", endpoint.RecordTypeA, defaultTTL, "203.0.113.42"),
-				endpoint.NewEndpointWithTTL("high.example.net", endpoint.RecordTypeA, 3600, "203.0.113.43"),
-				endpoint.NewEndpoint("unset.example.net", endpoint.RecordTypeA, "203.0.113.44"),
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			adjusted, err := (&GDProvider{}).AdjustEndpoints(tt.input)
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, adjusted)
-		})
-	}
-}
-
 func TestGoDaddyChange(t *testing.T) {
 	client := newMockGoDaddyClient(t)
 	provider := &GDProvider{
@@ -412,14 +347,6 @@ func TestGoDaddyChange(t *testing.T) {
 				RecordTTL:  defaultTTL,
 				Targets: []string{
 					"203.0.113.42",
-				},
-			},
-			{
-				DNSName:    "short-ttl.example.net",
-				RecordType: "A",
-				RecordTTL:  120,
-				Targets: []string{
-					"203.0.113.44",
 				},
 			},
 		},
@@ -461,22 +388,135 @@ func TestGoDaddyChange(t *testing.T) {
 		},
 	}).Return(nil, nil).Once()
 
-	// Add entry with its TTL raised to the minimum
-	client.On("Patch", "/v1/domains/example.net/records", []gdRecordField{
-		{
-			Name: "short-ttl",
-			Type: "A",
-			TTL:  defaultTTL,
-			Data: "203.0.113.44",
-		},
-	}).Return(nil, nil).Once()
-
 	// Delete entry
 	client.On("Delete", "/v1/domains/example.net/records/A/godaddy").Return(nil, nil).Once()
 
 	require.NoError(t, provider.ApplyChanges(t.Context(), &changes))
 
 	client.AssertExpectations(t)
+}
+
+func TestGoDaddyReconcileLoop(t *testing.T) {
+	const recordsURI = "/v1/domains/example.net/records"
+	type write struct {
+		method string
+		args   []any
+	}
+	tests := []struct {
+		name    string
+		before  []gdRecordField
+		desired []*endpoint.Endpoint
+		writes  []write
+		after   []gdRecordField
+	}{
+		{
+			name: "create with TTLs below the minimum",
+			desired: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("example.net", "A", 1, "203.0.113.42"),
+				endpoint.NewEndpointWithTTL("www.example.net", "A", 120, "203.0.113.42", "203.0.113.43"),
+				endpoint.NewEndpointWithTTL("www.example.net", "AAAA", 300, "2001:db8::1"),
+				endpoint.NewEndpointWithTTL("alias.example.net", "CNAME", 599, "example.org"),
+				endpoint.NewEndpointWithTTL("txt.example.net", "TXT", 120, "text"),
+			},
+			writes: []write{
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "@", Type: "A", TTL: 600, Data: "203.0.113.42"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "www", Type: "A", TTL: 600, Data: "203.0.113.42"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "www", Type: "A", TTL: 600, Data: "203.0.113.43"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "www", Type: "AAAA", TTL: 600, Data: "2001:db8::1"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "alias", Type: "CNAME", TTL: 600, Data: "example.org"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "txt", Type: "TXT", TTL: 600, Data: "text"}}}},
+			},
+			after: []gdRecordField{
+				{Name: "@", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "www", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "www", Type: "A", TTL: 600, Data: "203.0.113.43"},
+				{Name: "www", Type: "AAAA", TTL: 600, Data: "2001:db8::1"},
+				{Name: "alias", Type: "CNAME", TTL: 600, Data: "example.org"},
+				{Name: "txt", Type: "TXT", TTL: 600, Data: "text"},
+			},
+		},
+		{
+			name: "create with other TTLs",
+			desired: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("unset.example.net", "A", "203.0.113.42"),
+				endpoint.NewEndpointWithTTL("minimum.example.net", "A", 600, "203.0.113.42"),
+				endpoint.NewEndpointWithTTL("above.example.net", "A", 601, "203.0.113.42"),
+			},
+			writes: []write{
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "unset", Type: "A", TTL: 600, Data: "203.0.113.42"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "minimum", Type: "A", TTL: 600, Data: "203.0.113.42"}}}},
+				{"Patch", []any{recordsURI, []gdRecordField{{Name: "above", Type: "A", TTL: 601, Data: "203.0.113.42"}}}},
+			},
+			after: []gdRecordField{
+				{Name: "unset", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "minimum", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "above", Type: "A", TTL: 601, Data: "203.0.113.42"},
+			},
+		},
+		{
+			name: "update, keep and delete",
+			before: []gdRecordField{
+				{Name: "lower", Type: "A", TTL: 3600, Data: "203.0.113.42"},
+				{Name: "raise", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "target", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "same", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "unset", Type: "A", TTL: 3600, Data: "203.0.113.42"},
+				{Name: "gone", Type: "A", TTL: 600, Data: "203.0.113.42"},
+			},
+			desired: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("lower.example.net", "A", 120, "203.0.113.42"),
+				endpoint.NewEndpointWithTTL("raise.example.net", "A", 3600, "203.0.113.42"),
+				endpoint.NewEndpointWithTTL("target.example.net", "A", 120, "203.0.113.43"),
+				endpoint.NewEndpointWithTTL("same.example.net", "A", 120, "203.0.113.42"),
+				endpoint.NewEndpoint("unset.example.net", "A", "203.0.113.42"),
+			},
+			writes: []write{
+				{"Put", []any{recordsURI + "/A/lower", []gdReplaceRecordField{{TTL: 600, Data: "203.0.113.42"}}}},
+				{"Put", []any{recordsURI + "/A/raise", []gdReplaceRecordField{{TTL: 3600, Data: "203.0.113.42"}}}},
+				{"Put", []any{recordsURI + "/A/target", []gdReplaceRecordField{{TTL: 600, Data: "203.0.113.43"}}}},
+				{"Delete", []any{recordsURI + "/A/gone"}},
+			},
+			after: []gdRecordField{
+				{Name: "lower", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "raise", Type: "A", TTL: 3600, Data: "203.0.113.42"},
+				{Name: "target", Type: "A", TTL: 600, Data: "203.0.113.43"},
+				{Name: "same", Type: "A", TTL: 600, Data: "203.0.113.42"},
+				{Name: "unset", Type: "A", TTL: 3600, Data: "203.0.113.42"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newMockGoDaddyClient(t)
+			client.On("Get", domainsURI).Return([]gdZone{{Domain: zoneNameExampleNet}}, nil)
+			// The first loop reads the records twice, in Records and in ApplyChanges
+			client.On("Get", recordsURI).Return(tt.before, nil).Twice()
+			client.On("Get", recordsURI).Return(tt.after, nil)
+			for _, w := range tt.writes {
+				client.On(w.method, w.args...).Return(nil, nil).Once()
+			}
+			p := &GDProvider{client: client}
+
+			for range 3 {
+				current, err := p.Records(t.Context())
+				require.NoError(t, err)
+				// ApplyChanges raises TTLs in place, so every loop needs its own copy
+				var desired []*endpoint.Endpoint
+				for _, ep := range tt.desired {
+					desired = append(desired, ep.DeepCopy())
+				}
+				desired, err = p.AdjustEndpoints(desired)
+				require.NoError(t, err)
+				changes := (&plan.Plan{
+					Current:        current,
+					Desired:        desired,
+					ManagedRecords: []string{"A", "AAAA", "CNAME", "TXT"},
+				}).Calculate().Changes
+				require.NoError(t, p.ApplyChanges(t.Context(), changes))
+			}
+			client.AssertExpectations(t)
+		})
+	}
 }
 
 func TestGoDaddyErrorResponse(t *testing.T) {
