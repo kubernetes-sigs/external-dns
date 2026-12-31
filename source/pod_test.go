@@ -114,6 +114,69 @@ func TestPodSource(t *testing.T) {
 			},
 		},
 		{
+			"set identifier and provider-specific annotations keep weighted records per pod",
+			"",
+			"",
+			true,
+			"",
+			[]*endpoint.Endpoint{
+				{
+					DNSName:       "a.foo.example.org",
+					Targets:       endpoint.Targets{"54.10.11.1"},
+					RecordType:    endpoint.RecordTypeA,
+					SetIdentifier: "node1",
+					ProviderSpecific: endpoint.ProviderSpecific{
+						{Name: "aws/weight", Value: "10"},
+					},
+				},
+				{
+					DNSName:       "a.foo.example.org",
+					Targets:       endpoint.Targets{"54.10.11.2"},
+					RecordType:    endpoint.RecordTypeA,
+					SetIdentifier: "node2",
+					ProviderSpecific: endpoint.ProviderSpecific{
+						{Name: "aws/weight", Value: "90"},
+					},
+				},
+			},
+			false,
+			nodesFixturesIPv4(),
+			[]*corev1.Pod{
+				{
+					Name:      "my-pod1",
+					Namespace: "kube-system",
+					Annotations: map[string]string{
+						annotations.HostnameKey:          "a.foo.example.org",
+						annotations.SetIdentifierKey:     "node1",
+						annotations.AWSPrefix + "weight": "10",
+					},
+					Spec: corev1.PodSpec{
+						HostNetwork: true,
+						NodeName:    "my-node1",
+					},
+					Status: corev1.PodStatus{
+						PodIP: "10.0.1.1",
+					},
+				},
+				{
+					Name:      "my-pod2",
+					Namespace: "kube-system",
+					Annotations: map[string]string{
+						annotations.HostnameKey:          "a.foo.example.org",
+						annotations.SetIdentifierKey:     "node2",
+						annotations.AWSPrefix + "weight": "90",
+					},
+					Spec: corev1.PodSpec{
+						HostNetwork: true,
+						NodeName:    "my-node2",
+					},
+					Status: corev1.PodStatus{
+						PodIP: "10.0.1.2",
+					},
+				},
+			},
+		},
+		{
 			"pod with a hostname label over 63 characters is skipped instead of panicking",
 			"",
 			"",
@@ -689,35 +752,6 @@ func TestPodSource(t *testing.T) {
 			},
 		},
 		{
-			"provider-specific annotation is not supported and is ignored",
-			"",
-			"",
-			true,
-			"",
-			[]*endpoint.Endpoint{
-				{DNSName: "a.foo.example.org", Targets: endpoint.Targets{"54.10.11.1"}, RecordType: endpoint.RecordTypeA},
-			},
-			false,
-			nodesFixturesIPv4(),
-			[]*corev1.Pod{
-				{
-					Name:      "my-pod1",
-					Namespace: "kube-system",
-					Annotations: map[string]string{
-						annotations.HostnameKey:          "a.foo.example.org",
-						annotations.AWSPrefix + "weight": "10",
-					},
-					Spec: corev1.PodSpec{
-						HostNetwork: true,
-						NodeName:    "my-node1",
-					},
-					Status: corev1.PodStatus{
-						PodIP: "10.0.1.1",
-					},
-				},
-			},
-		},
-		{
 			"our controller type is dns-controller",
 			"",
 			"",
@@ -1196,9 +1230,9 @@ func TestPodIndexer(t *testing.T) {
 			}),
 		},
 		{
-			name:          "valid set-identifier annotation on unsupported source in strict mode excludes pod",
+			name:          "valid set-identifier annotation in strict mode keeps pod",
 			mode:          schema.ModeStrict,
-			expectedCount: 4,
+			expectedCount: 5,
 			pods: createTestPods(5, func(pods []*corev1.Pod) {
 				pods[0].Annotations[annotations.SetIdentifierKey] = "primary"
 			}),
@@ -1407,4 +1441,42 @@ func TestProcessEndpoint_Pod_RefObjectExist(t *testing.T) {
 	endpoints, err := client.Endpoints(t.Context())
 	require.NoError(t, err)
 	testutils.AssertEndpointsHaveRefObject(t, endpoints, types.Pod, len(elements))
+}
+
+func TestPodSourceDualStackCopiesProviderSpecific(t *testing.T) {
+	kubernetes := fake.NewClientset(
+		&v1.Node{
+			Name: "node1",
+			Status: v1.NodeStatus{Addresses: []v1.NodeAddress{
+				{Type: v1.NodeExternalIP, Address: "1.2.3.4"},
+				{Type: v1.NodeInternalIP, Address: "2001:db8::1"},
+			}},
+		},
+		&v1.Pod{
+			Name:      "pod1",
+			Namespace: "default",
+			Annotations: map[string]string{
+				annotations.HostnameKey:          "a.example.org",
+				annotations.SetIdentifierKey:     "id",
+				annotations.RecordTypeKey:        "ptr",
+				annotations.AWSPrefix + "weight": "10",
+			},
+			Spec: v1.PodSpec{HostNetwork: true, NodeName: "node1"},
+		},
+	)
+	src, err := NewPodSource(t.Context(), kubernetes, &config.Config{})
+	require.NoError(t, err)
+
+	endpoints, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, endpoints, 2) // A and AAAA
+
+	// The PTR wrapper deletes record-type in place on each endpoint it handles.
+	endpoints[0].DeleteProviderSpecificProperty(endpoint.ProviderSpecificRecordType)
+
+	recordType, ok := endpoints[1].GetProviderSpecificProperty(endpoint.ProviderSpecificRecordType)
+	assert.True(t, ok, endpoints[1].RecordType)
+	assert.Equal(t, "ptr", recordType)
+	weight, _ := endpoints[1].GetProviderSpecificProperty("aws/weight")
+	assert.Equal(t, "10", weight)
 }
