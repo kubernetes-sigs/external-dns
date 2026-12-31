@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -375,7 +376,10 @@ func (p coreDNSProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, err
 }
 
 func (p coreDNSProvider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {
-	grouped := p.groupEndpoints(changes)
+	grouped, err := p.groupEndpoints(ctx, changes)
+	if err != nil {
+		return err
+	}
 
 	for dnsName, group := range grouped {
 		if !p.domainFilter.Match(dnsName) {
@@ -390,17 +394,33 @@ func (p coreDNSProvider) ApplyChanges(ctx context.Context, changes *plan.Changes
 	return p.deleteEndpoints(ctx, changes.Delete)
 }
 
-func (p coreDNSProvider) groupEndpoints(changes *plan.Changes) map[string][]*endpoint.Endpoint {
+func (p coreDNSProvider) groupEndpoints(ctx context.Context, changes *plan.Changes) (map[string][]*endpoint.Endpoint, error) {
 	grouped := make(map[string][]*endpoint.Endpoint)
 	for _, ep := range changes.Create {
 		grouped[ep.DNSName] = append(grouped[ep.DNSName], ep)
 	}
 	for i, ep := range changes.UpdateNew {
 		log.Debugf("Updating labels (%s) with old labels (%s)", ep.Labels, changes.UpdateOld[i].Labels)
-		ep.Labels = changes.UpdateOld[i].Labels
+		old := changes.UpdateOld[i]
+		ep.Labels = maps.Clone(old.Labels)
+		// A rebuilt registry TXT has no key prefix. A fresh prefix on each update
+		// would leave the previous ownership entry behind.
+		if ep.RecordType == endpoint.RecordTypeTXT && ep.DNSName == old.DNSName &&
+			p.needsStoredKeyLookup(old) && p.domainFilter.Match(ep.DNSName) && !p.dryRun {
+			keys, err := p.storedTXTKeys(ctx, old)
+			if err != nil {
+				return nil, provider.NewSoftErrorf("looking up TXT keys for %s: %w", old.DNSName, err)
+			}
+			if len(keys) > 0 {
+				// Reuse a stable key without deleting pre-existing duplicates.
+				labels := strings.Split(strings.TrimPrefix(slices.Min(keys), p.etcdKeyFor(ep.DNSName)+"/"), "/")
+				reverse(labels)
+				ep.WithLabel(randomPrefixLabel, strings.Join(labels, "."))
+			}
+		}
 		grouped[ep.DNSName] = append(grouped[ep.DNSName], ep)
 	}
-	return grouped
+	return grouped, nil
 }
 
 func (p coreDNSProvider) applyGroup(ctx context.Context, dnsName string, group []*endpoint.Endpoint) error {
@@ -538,8 +558,14 @@ func (p coreDNSProvider) updateTXTRecords(dnsName string, group []*endpoint.Endp
 func (p coreDNSProvider) deleteEndpoints(ctx context.Context, endpoints []*endpoint.Endpoint) error {
 	for _, ep := range endpoints {
 		if p.needsStoredKeyLookup(ep) {
-			if err := p.deleteTXTServices(ctx, ep); err != nil {
+			keys, err := p.storedTXTKeys(ctx, ep)
+			if err != nil {
 				return err
+			}
+			for _, key := range keys {
+				if err := p.deleteKey(ctx, key, true); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -566,12 +592,13 @@ func (p coreDNSProvider) needsStoredKeyLookup(ep *endpoint.Endpoint) bool {
 
 // An entry carrying a host is skipped: its text shares a key with an A or CNAME
 // record and goes away with it.
-func (p coreDNSProvider) deleteTXTServices(ctx context.Context, ep *endpoint.Endpoint) error {
+func (p coreDNSProvider) storedTXTKeys(ctx context.Context, ep *endpoint.Endpoint) ([]string, error) {
 	base := p.etcdKeyFor(ep.DNSName) + "/"
 	services, err := p.client.GetServices(ctx, base)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var keys []string
 	for _, service := range services {
 		// Skip subdomain keys: only the random prefix sits below this name.
 		if strings.Count(strings.TrimPrefix(service.Key, base), "/")+1 != service.TargetStrip {
@@ -580,11 +607,9 @@ func (p coreDNSProvider) deleteTXTServices(ctx context.Context, ep *endpoint.End
 		if service.Host != "" || !slices.Contains(ep.Targets, service.Text) {
 			continue
 		}
-		if err := p.deleteKey(ctx, service.Key, true); err != nil {
-			return err
-		}
+		keys = append(keys, service.Key)
 	}
-	return nil
+	return keys, nil
 }
 
 func (p coreDNSProvider) deleteByDnsName(ctx context.Context, dnsName string, exact bool) error {

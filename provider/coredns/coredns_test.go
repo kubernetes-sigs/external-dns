@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,20 +28,23 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	etcdcv3 "go.etcd.io/etcd/client/v3"
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/testutils"
 	logtest "sigs.k8s.io/external-dns/internal/testutils/log"
+	"sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/plan"
-
-	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/external-dns/provider"
+	"sigs.k8s.io/external-dns/registry/txt"
 )
 
 type fakeETCDClient struct {
 	services    map[string]Service
 	deletedKeys []string
+	getServices func(string) ([]*Service, error)
 }
 
 type MockEtcdKV struct {
@@ -51,6 +55,9 @@ type MockEtcdKV struct {
 const defaultCoreDNSPrefix = "/skydns/"
 
 func (c *fakeETCDClient) GetServices(_ context.Context, prefix string) ([]*Service, error) {
+	if c.getServices != nil {
+		return c.getServices(prefix)
+	}
 	var result []*Service
 	for key, value := range c.services {
 		if strings.HasPrefix(key, prefix) {
@@ -1838,7 +1845,7 @@ func TestDeleteRegistryTXTRecord(t *testing.T) {
 }
 
 // Looking the key up must not widen the delete to other entries or subdomains.
-func TestDeleteRegistryTXTRecordKeepsOtherEntries(t *testing.T) {
+func TestUpdateAndDeleteRegistryTXTRecordKeepsOtherEntries(t *testing.T) {
 	const ownerA = `"heritage=external-dns,external-dns/owner=cluster-a"`
 	const ownerB = `"heritage=external-dns,external-dns/owner=cluster-b"`
 
@@ -1853,15 +1860,177 @@ func TestDeleteRegistryTXTRecordKeepsOtherEntries(t *testing.T) {
 		coreDNSPrefix: defaultCoreDNSPrefix,
 	}
 
+	const key = "/skydns/com/example/a-app/aaaaaaaa"
+	protected := maps.Clone(client.services)
+	delete(protected, key)
+	old := endpoint.NewEndpoint("a-app.example.com", endpoint.RecordTypeTXT, ownerA)
+	updated := endpoint.NewEndpointWithTTL(old.DNSName, endpoint.RecordTypeTXT, 60, ownerA)
 	err := coredns.ApplyChanges(t.Context(), &plan.Changes{
-		Delete: []*endpoint.Endpoint{
-			endpoint.NewEndpoint("a-app.example.com", endpoint.RecordTypeTXT, ownerA),
-		},
+		UpdateOld: []*endpoint.Endpoint{old},
+		UpdateNew: []*endpoint.Endpoint{updated},
 	})
 	require.NoError(t, err)
+	require.Len(t, client.services, len(protected)+1)
+	assert.Equal(t, ownerA, client.services[key].Text)
+	assert.Equal(t, uint32(60), client.services[key].TTL)
+	for k, want := range protected {
+		assert.Equal(t, want, client.services[k], "unexpected change to %s", k)
+	}
 
-	assert.NotContains(t, client.services, "/skydns/com/example/a-app/aaaaaaaa")
-	assert.Contains(t, client.services, "/skydns/com/example/a-app/bbbbbbbb", "another owner's entry must survive")
-	assert.Contains(t, client.services, "/skydns/com/example/a-app/cccccccc", "text sharing a key with an address record goes away with that record")
-	assert.Contains(t, client.services, "/skydns/com/example/a-app/a-x/dddddddd", "a subdomain's entry must survive")
+	err = coredns.ApplyChanges(t.Context(), &plan.Changes{Delete: []*endpoint.Endpoint{old}})
+	require.NoError(t, err)
+	assert.Equal(t, protected, client.services)
+}
+
+func TestCoreDNSRetargetPreservesOneOwnershipKey(t *testing.T) {
+	const name = "app.example.com"
+	client := &fakeETCDClient{services: map[string]Service{}}
+	p := coreDNSProvider{
+		client:        client,
+		coreDNSPrefix: defaultCoreDNSPrefix,
+		domainFilter:  endpoint.NewDomainFilter([]string{"example.com"}),
+	}
+	types := []string{endpoint.RecordTypeA}
+	reg, err := txt.New(&externaldns.Config{TXTOwnerID: "cluster-a", ManagedDNSRecordTypes: types}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The registry reconstructs the TXT endpoint on update. Preserve its single stored copy when only the A target changes.
+	for _, ip := range []string{"192.0.2.17", "192.0.2.73"} {
+		current, err := reg.Records(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		desired := endpoint.NewEndpoint(name, endpoint.RecordTypeA, ip)
+		changes := (&plan.Plan{
+			Current:        current,
+			Desired:        []*endpoint.Endpoint{desired},
+			OwnerID:        reg.OwnerID(),
+			Policies:       []plan.Policy{&plan.SyncPolicy{}},
+			ManagedRecords: types,
+		}).Calculate().Changes
+		if err := reg.ApplyChanges(t.Context(), changes); err != nil {
+			t.Fatal(err)
+		}
+		a, txtKeys := 0, 0
+		for key, s := range client.services {
+			switch {
+			case strings.HasPrefix(key, "/skydns/com/example/app/") && s.Host == ip:
+				a++
+			case strings.HasPrefix(key, "/skydns/com/example/a-app/") && s.Text == `"heritage=external-dns,external-dns/owner=cluster-a"`:
+				txtKeys++
+			default:
+				t.Fatalf("unexpected key %s with value %+v", key, s)
+			}
+		}
+		if a != 1 || txtKeys != 1 {
+			t.Fatalf("target %s: got %d A and %d ownership TXT keys, want one each", ip, a, txtKeys)
+		}
+	}
+}
+
+func TestCoreDNSRetargetLookupError(t *testing.T) {
+	const name = "a-app.example.com"
+	// A failed preflight lookup prevents writes for unrelated names too.
+	const keep = "/skydns/com/example/remove/aaaaaaaa"
+	client := &fakeETCDClient{
+		services:    map[string]Service{keep: {Host: "192.0.2.1", TargetStrip: 1}},
+		getServices: func(string) ([]*Service, error) { return nil, context.DeadlineExceeded },
+	}
+	p := coreDNSProvider{client: client, coreDNSPrefix: defaultCoreDNSPrefix}
+	changes := &plan.Changes{
+		Create:    []*endpoint.Endpoint{endpoint.NewEndpoint("create.example.com", endpoint.RecordTypeA, "192.0.2.2")},
+		Delete:    []*endpoint.Endpoint{endpoint.NewEndpoint("remove.example.com", endpoint.RecordTypeA, "192.0.2.1")},
+		UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "old")},
+		UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "new")},
+	}
+	err := p.ApplyChanges(t.Context(), changes)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, provider.SoftError) {
+		t.Fatalf("want retryable deadline error, got %v", err)
+	}
+	if len(client.services) != 1 || client.services[keep].Host != "192.0.2.1" || len(client.deletedKeys) != 0 {
+		t.Fatalf("read error = %v, stored keys = %d", err, len(client.services))
+	}
+}
+
+func TestCoreDNSRetarget(t *testing.T) {
+	const name = "a-app.example.com"
+	const base = "/skydns/com/example/a-app/"
+	tests := []struct {
+		name         string
+		old, updated *endpoint.Endpoint
+		services     map[string]Service
+		getServices  func(string) ([]*Service, error)
+		wantKey      string
+	}{
+		{
+			name:        "known key skips lookup",
+			old:         endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "old").WithLabel(randomPrefixLabel, "aaaaaaaa"),
+			updated:     endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "new"),
+			getServices: func(string) ([]*Service, error) { return nil, context.DeadlineExceeded },
+			wantKey:     base + "aaaaaaaa",
+		},
+		{
+			name:    "missing key creates one TXT entry",
+			old:     endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "old"),
+			updated: endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "new"),
+		},
+		{
+			name:    "duplicate keys reuse the smallest without cleanup",
+			old:     endpoint.NewEndpoint(name, endpoint.RecordTypeTXT, "owner"),
+			updated: endpoint.NewEndpointWithTTL(name, endpoint.RecordTypeTXT, 60, "owner"),
+			services: map[string]Service{
+				base + "aaaaaaaa": {Text: "owner", TargetStrip: 1},
+				base + "bbbbbbbb": {Text: "owner", TargetStrip: 1},
+			},
+			getServices: func(prefix string) ([]*Service, error) {
+				// Return the larger key first to catch dependence on storage order.
+				return []*Service{
+					{Key: prefix + "bbbbbbbb", TargetStrip: 1, Text: "owner"},
+					{Key: prefix + "aaaaaaaa", TargetStrip: 1, Text: "owner"},
+				}, nil
+			},
+			wantKey: base + "aaaaaaaa",
+		},
+		{
+			name:    "A record preserves the old labels",
+			old:     endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.1").WithLabel("192.0.2.1", "aaaaaaaa"),
+			updated: endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.2"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &fakeETCDClient{services: map[string]Service{}, getServices: tt.getServices}
+			maps.Copy(client.services, tt.services)
+			p := coreDNSProvider{client: client, coreDNSPrefix: defaultCoreDNSPrefix}
+			labels := maps.Clone(tt.old.Labels)
+			err := p.ApplyChanges(t.Context(), &plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{tt.old},
+				UpdateNew: []*endpoint.Endpoint{tt.updated},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, labels, tt.old.Labels)
+			if tt.old.RecordType == endpoint.RecordTypeA {
+				require.Len(t, client.services, 1)
+				for _, svc := range client.services {
+					assert.Equal(t, tt.updated.Targets[0], svc.Host)
+				}
+				return
+			}
+			require.Len(t, client.services, max(1, len(tt.services)))
+			assert.Empty(t, client.deletedKeys)
+			for k, svc := range client.services {
+				if tt.wantKey != "" && k != tt.wantKey {
+					require.Contains(t, tt.services, k)
+					assert.Equal(t, tt.services[k], svc)
+					continue
+				}
+				assert.Equal(t, tt.updated.Targets[0], svc.Text)
+				if tt.updated.RecordTTL.IsConfigured() {
+					assert.Equal(t, tt.updated.RecordTTL, endpoint.TTL(svc.TTL))
+				}
+			}
+		})
+	}
 }
