@@ -1442,3 +1442,41 @@ func TestProcessEndpoint_Pod_RefObjectExist(t *testing.T) {
 	require.NoError(t, err)
 	testutils.AssertEndpointsHaveRefObject(t, endpoints, types.Pod, len(elements))
 }
+
+func TestPodSourceDualStackCopiesProviderSpecific(t *testing.T) {
+	kubernetes := fake.NewClientset(
+		&v1.Node{
+			Name: "node1",
+			Status: v1.NodeStatus{Addresses: []v1.NodeAddress{
+				{Type: v1.NodeExternalIP, Address: "1.2.3.4"},
+				{Type: v1.NodeInternalIP, Address: "2001:db8::1"},
+			}},
+		},
+		&v1.Pod{
+			Name:      "pod1",
+			Namespace: "default",
+			Annotations: map[string]string{
+				annotations.HostnameKey:          "a.example.org",
+				annotations.SetIdentifierKey:     "id",
+				annotations.RecordTypeKey:        "ptr",
+				annotations.AWSPrefix + "weight": "10",
+			},
+			Spec: v1.PodSpec{HostNetwork: true, NodeName: "node1"},
+		},
+	)
+	src, err := NewPodSource(t.Context(), kubernetes, &config.Config{})
+	require.NoError(t, err)
+
+	endpoints, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, endpoints, 2) // A and AAAA
+
+	// The PTR wrapper deletes record-type in place on each endpoint it handles.
+	endpoints[0].DeleteProviderSpecificProperty(endpoint.ProviderSpecificRecordType)
+
+	recordType, ok := endpoints[1].GetProviderSpecificProperty(endpoint.ProviderSpecificRecordType)
+	assert.True(t, ok, endpoints[1].RecordType)
+	assert.Equal(t, "ptr", recordType)
+	weight, _ := endpoints[1].GetProviderSpecificProperty("aws/weight")
+	assert.Equal(t, "10", weight)
+}

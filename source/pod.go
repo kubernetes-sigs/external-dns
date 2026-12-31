@@ -19,6 +19,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	log "github.com/sirupsen/logrus"
 	v1 "k8s.io/api/core/v1"
@@ -146,7 +147,7 @@ func (ps *podSource) Endpoints(_ context.Context) ([]*endpoint.Endpoint, error) 
 		providerSpecific, setIdentifier := annotations.ProviderSpecificAnnotations(pod.Annotations)
 		for _, ep := range podEndpoints {
 			ep.WithLabel(endpoint.ResourceLabelKey, fmt.Sprintf("%s/%s/%s", types.Pod, pod.Namespace, pod.Name))
-			ep.ProviderSpecific = providerSpecific
+			ep.ProviderSpecific = slices.Clone(providerSpecific)
 			ep.SetIdentifier = setIdentifier
 		}
 
