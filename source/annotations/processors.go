@@ -31,7 +31,7 @@ const (
 
 func aliasFromAnnotations(annotations map[string]string) endpoint.AliasType {
 	switch alias := endpoint.NormalizeAliasType(annotations[AliasKey]); alias {
-	case endpoint.AliasTrue, endpoint.AliasA, endpoint.AliasAAAA:
+	case endpoint.AliasTrue, endpoint.AliasFalse, endpoint.AliasA, endpoint.AliasAAAA:
 		return alias
 	default:
 		return endpoint.AliasNone

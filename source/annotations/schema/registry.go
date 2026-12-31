@@ -103,7 +103,7 @@ var defaultSpecs = []AnnotationSpec{
 		)},
 		WarnMessage:   "the annotation is ignored and the record type falls back to the provider's default",
 		StrictMessage: defaultStrictMessage,
-		Documentation: `Controls alias record creation (case-insensitive). "true" requests alias records; "A" or "AAAA" requests a single alias record type. "false" is accepted but currently has no effect.`,
+		Documentation: `Controls alias record creation (case-insensitive). "true" requests alias records; "A" or "AAAA" requests a single alias record type; "false" opts out of alias records, including --prefer-alias.`,
 	},
 	{
 		KeySuffix: annotations.SetIdentifierSuffix,

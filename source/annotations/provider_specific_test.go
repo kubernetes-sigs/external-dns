@@ -347,6 +347,12 @@ func TestGetProviderSpecificAliasAnnotations(t *testing.T) {
 			expectedKey:   AliasKey,
 			expectedValue: "AAAA",
 		},
+		{
+			title:         "alias annotation is set correctly to false",
+			annotations:   map[string]string{AliasKey: "False"},
+			expectedKey:   AliasKey,
+			expectedValue: "false",
+		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			providerSpecificAnnotations, _ := ProviderSpecificAnnotations(tc.annotations)
@@ -365,8 +371,8 @@ func TestGetProviderSpecificAliasAnnotations(t *testing.T) {
 		annotations map[string]string
 	}{
 		{
-			title:       "alias annotation is set to false",
-			annotations: map[string]string{AliasKey: "false"},
+			title:       "alias annotation has unknown value",
+			annotations: map[string]string{AliasKey: "yes"},
 		},
 		{
 			title: "alias annotation is not set",
