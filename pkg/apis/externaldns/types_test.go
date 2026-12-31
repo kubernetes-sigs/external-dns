@@ -1090,3 +1090,33 @@ func TestIsPTRSupported(t *testing.T) {
 	cfg.ManagedDNSRecordTypes = append(cfg.ManagedDNSRecordTypes, endpoint.RecordTypePTR)
 	assert.True(t, cfg.IsPTRSupported())
 }
+
+func TestParseFlagsZoneCacheDurationFallsBackToProviderCacheTime(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{name: "no cache flag keeps the zone caches disabled", want: 0},
+		{name: "provider cache time is used when the zone cache flag is unset", args: []string{"--provider-cache-time=20s"}, want: 20 * time.Second},
+		{
+			name: "provider cache time is used when the zone cache flag is 0s",
+			args: []string{"--provider-cache-time=20s", "--aws-zones-cache-duration=0s", "--azure-zones-cache-duration=0s", "--exoscale-zones-cache-duration=0s"},
+			want: 20 * time.Second,
+		},
+		{
+			name: "zone cache flag wins over provider cache time",
+			args: []string{"--provider-cache-time=20s", "--aws-zones-cache-duration=1h", "--azure-zones-cache-duration=1h", "--exoscale-zones-cache-duration=1h"},
+			want: time.Hour,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := parseCfg(t, tt.args...)
+			assert.Equal(t, tt.want, cfg.AWSZoneCacheDuration)
+			assert.Equal(t, tt.want, cfg.AzureZonesCacheDuration)
+			assert.Equal(t, tt.want, cfg.ExoscaleZoneCacheDuration)
+		})
+	}
+}
