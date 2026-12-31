@@ -5,6 +5,8 @@
   ignorePresets: [':semanticPrefixFixDepsChoreOthers'],
   semanticCommitType: 'chore',
   labels: ['dependencies', 'ok-to-test', 'release-note-none'],
+  // Rebase any open renovate PR when its branch falls behind master, not only on conflict.
+  rebaseWhen: 'behind-base-branch',
   postUpdateOptions: ['gomodTidy', 'gomodUpdateImportPaths'],
   // No kustomize or docs image refs: release PRs bump the image tag there.
   enabledManagers: ['gomod', 'github-actions', 'pip-compile', 'custom.regex'],
