@@ -15,10 +15,11 @@ By default, the pod source will look into the pod annotations to find the FQDN a
 The pod source reads the `set-identifier` and provider-specific annotations (for example `aws-weight`).
 Among the in-tree providers, `set-identifier` is only supported by AWS Route 53.
 
-Records are grouped by hostname, record type and set identifier. Pods created by the same controller (Deployment,
+Records are grouped by hostname, record type, set identifier and TTL. Pods created by the same controller (Deployment,
 StatefulSet, DaemonSet) share their annotations, so they end up in one record with all their IPs, not one record per
-pod. To give pods their own record in a routing policy, set a different `set-identifier` on each pod, for example
-with one workload per record:
+pod. If pods in one record have different provider-specific annotations, the values of the first pod by namespace and
+name are used. To give pods their own record in a routing policy, set a different `set-identifier` on each pod, for
+example with a separate single-replica workload per record:
 
 ```yaml
 apiVersion: v1
@@ -31,6 +32,9 @@ metadata:
     external-dns.kubernetes.io/aws-weight: "100"
 spec:
   hostNetwork: true
+  containers:
+    - name: edge
+      image: registry.k8s.io/pause:3.10
 ```
 
 See [set-identifier](../annotations/annotations.md#external-dnskubernetesioset-identifier) and the

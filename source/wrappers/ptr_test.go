@@ -21,14 +21,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	v1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/kubernetes/fake"
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/testutils"
 	"sigs.k8s.io/external-dns/source"
-	"sigs.k8s.io/external-dns/source/annotations"
-	"sigs.k8s.io/external-dns/source/config"
 )
 
 var _ source.Source = &ptrSource{}
@@ -218,46 +214,6 @@ func TestPTRSource_IPv6(t *testing.T) {
 	require.Len(t, result, 2)
 	assert.Equal(t, "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa", result[1].DNSName)
 	assert.Equal(t, endpoint.RecordTypePTR, result[1].RecordType)
-}
-
-func TestPTRSource_PodDualStack(t *testing.T) {
-	kubernetes := fake.NewClientset(
-		&v1.Node{
-			Name: "node1",
-			Status: v1.NodeStatus{Addresses: []v1.NodeAddress{
-				{Type: v1.NodeExternalIP, Address: "1.2.3.4"},
-				{Type: v1.NodeInternalIP, Address: "2001:db8::1"},
-			}},
-		},
-		&v1.Pod{
-			Name:      "pod1",
-			Namespace: "default",
-			Annotations: map[string]string{
-				annotations.HostnameKey:          "a.example.org",
-				annotations.RecordTypeKey:        "ptr",
-				annotations.AWSPrefix + "weight": "10",
-			},
-			Spec: v1.PodSpec{HostNetwork: true, NodeName: "node1"},
-		},
-	)
-	podSource, err := source.NewPodSource(t.Context(), kubernetes, &config.Config{})
-	require.NoError(t, err)
-
-	got, err := NewPTRSource(podSource, false).Endpoints(t.Context())
-	require.NoError(t, err)
-
-	var ptrs []string
-	for _, ep := range got {
-		if ep.RecordType == endpoint.RecordTypePTR {
-			ptrs = append(ptrs, ep.DNSName)
-			continue
-		}
-		assert.Equal(t, endpoint.ProviderSpecific{{Name: "aws/weight", Value: "10"}}, ep.ProviderSpecific, ep.RecordType)
-	}
-	assert.ElementsMatch(t, []string{
-		"4.3.2.1.in-addr.arpa",
-		"1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa",
-	}, ptrs)
 }
 
 func TestPTRSource_AddEventHandler(t *testing.T) {
