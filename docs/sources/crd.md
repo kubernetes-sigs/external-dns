@@ -111,7 +111,8 @@ rejected endpoint is left out of the plan, while the other endpoints of the same
 are still published. The rejection is reported in the object's [status conditions](#status):
 
 * `A`/`AAAA` targets must be addresses of the matching family, unless the endpoint sets
-  the `alias` provider-specific property.
+  the `alias` provider-specific property. Its value is case-insensitive (`true`, `false`,
+  `A` or `AAAA`), so `True` and `a` work too.
 * `MX` targets must be `<preference> <host>`, e.g. `10 mail.example.com`.
 * `SRV` targets must be the full `<priority> <weight> <port> <host>` (RFC 2782).
 * `PTR` records need at least one non-empty target.

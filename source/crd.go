@@ -155,6 +155,7 @@ func (cs *crdSource) validateEndpoints(dnsEndpoint *apiv1alpha1.DNSEndpoint) ([]
 		}
 
 		normalizeTargets(ep)
+		normalizeAlias(ep)
 		if reason := cs.rejectionReason(ep); reason != "" {
 			log.Warnf("Endpoint %s/%s with DNSName %s rejected: %s",
 				dnsEndpoint.Namespace, dnsEndpoint.Name, ep.DNSName, reason)
@@ -197,6 +198,18 @@ func normalizeTargets(ep *endpoint.Endpoint) {
 		for i, target := range ep.Targets {
 			ep.Targets[i] = endpoint.NormalizeMXTarget(target)
 		}
+	}
+}
+
+// normalizeAlias rewrites a differently-cased alias value ("True", "a") to its canonical
+// form. Providers compare the raw string, so "True" would be read as not an alias.
+func normalizeAlias(ep *endpoint.Endpoint) {
+	v, ok := ep.GetProviderSpecificProperty(endpoint.ProviderSpecificAlias)
+	if !ok {
+		return
+	}
+	if alias := endpoint.NormalizeAliasType(v); alias != endpoint.AliasNone {
+		ep.SetProviderSpecificProperty(endpoint.ProviderSpecificAlias, string(alias))
 	}
 }
 
