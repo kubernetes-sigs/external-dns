@@ -89,7 +89,8 @@ func EndpointsForHostname(hostname string, targets Targets, ttl TTL, providerSpe
 		if ep == nil {
 			continue
 		}
-		ep.ProviderSpecific = providerSpecific
+		// Properties are edited in place later, so each endpoint needs its own copy.
+		ep.ProviderSpecific = slices.Clone(providerSpecific)
 		ep.SetIdentifier = setIdentifier
 		if resource != "" {
 			ep.Labels[ResourceLabelKey] = resource

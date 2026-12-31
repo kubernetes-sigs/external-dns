@@ -656,7 +656,7 @@ func (sc *serviceSource) generateEndpoints(svc *v1.Service, hostname string, pro
 		}
 
 		for _, en := range endpoints {
-			en.ProviderSpecific = providerSpecific
+			en.ProviderSpecific = slices.Clone(providerSpecific)
 			en.SetIdentifier = setIdentifier
 		}
 	}

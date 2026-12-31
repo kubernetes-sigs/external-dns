@@ -23,6 +23,7 @@ import (
 	"math/rand"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -4674,6 +4675,49 @@ func TestHeadlessServicesHostIP(t *testing.T) {
 				require.Contains(t, ep.Labels, endpoint.ResourceLabelKey)
 			}
 		})
+	}
+}
+
+func TestServiceSourceNodePortCopiesProviderSpecific(t *testing.T) {
+	client := fake.NewClientset(
+		&v1.Node{
+			Name: "node",
+			Status: v1.NodeStatus{Addresses: []v1.NodeAddress{
+				{Type: v1.NodeExternalIP, Address: "1.2.3.4"},
+			}},
+		},
+		&v1.Service{
+			Name:      "svc",
+			Namespace: "default",
+			Annotations: map[string]string{
+				annotations.HostnameKey:          "a.example.org",
+				annotations.SetIdentifierKey:     "id",
+				annotations.RecordTypeKey:        "",
+				annotations.AWSPrefix + "weight": "10",
+			},
+			Spec: v1.ServiceSpec{
+				Type: v1.ServiceTypeNodePort,
+				Ports: []v1.ServicePort{
+					{Name: "http", Port: 80, NodePort: 30080, Protocol: v1.ProtocolTCP},
+					{Name: "http-udp", Port: 80, NodePort: 30080, Protocol: v1.ProtocolUDP},
+				},
+			},
+		},
+	)
+	src, err := NewServiceSource(t.Context(), client, &config.Config{LabelFilter: labels.Everything()})
+	require.NoError(t, err)
+
+	endpoints, err := src.Endpoints(t.Context())
+	require.NoError(t, err)
+	require.Len(t, endpoints, 3) // two SRV and one A
+
+	for i, ep := range endpoints {
+		require.Len(t, ep.ProviderSpecific, 2)
+		ep.SetProviderSpecificProperty("aws/weight", strconv.Itoa(i))
+	}
+	for i, ep := range endpoints {
+		weight, _ := ep.GetProviderSpecificProperty("aws/weight")
+		assert.Equal(t, strconv.Itoa(i), weight)
 	}
 }
 

@@ -164,6 +164,23 @@ func TestEndpointsForHostname(t *testing.T) {
 	}
 }
 
+func TestEndpointsForHostnameCopiesProviderSpecific(t *testing.T) {
+	providerSpecific := ProviderSpecific{
+		{Name: ProviderSpecificRecordType, Value: ""},
+		{Name: "aws/weight", Value: "10"},
+	}
+	want := slices.Clone(providerSpecific)
+
+	endpoints := EndpointsForHostname("a.example.org", Targets{"1.2.3.4", "2001:db8::1"}, 0, providerSpecific, "id", "")
+	require.Len(t, endpoints, 2)
+
+	endpoints[0].DeleteProviderSpecificProperty(ProviderSpecificRecordType)
+	endpoints[0].SetProviderSpecificProperty("aws/weight", "20")
+
+	assert.Equal(t, want, endpoints[1].ProviderSpecific)
+	assert.Equal(t, want, providerSpecific)
+}
+
 func TestAttachRefObject(t *testing.T) {
 	ref := NewObjectRef("Service", "", "default", "svc", "", "")
 	eps := []*Endpoint{
