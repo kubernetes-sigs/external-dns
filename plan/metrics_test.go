@@ -201,6 +201,23 @@ func TestOwnerMismatchMetricUpdates(t *testing.T) {
 	}
 }
 
+func TestCalculateOwnerMismatchUpdateLog(t *testing.T) {
+	current := endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.10")
+	current.Labels[endpoint.OwnerLabelKey] = "owner-b"
+
+	p := &Plan{
+		Policies:       []Policy{&SyncPolicy{}},
+		Current:        []*endpoint.Endpoint{current},
+		Desired:        []*endpoint.Endpoint{endpoint.NewEndpoint("app.example.com", endpoint.RecordTypeA, "192.0.2.20")},
+		ManagedRecords: []string{endpoint.RecordTypeA},
+		OwnerID:        "owner-a",
+	}
+	hook := logtest.LogsUnderTestWithLogLevel(log.DebugLevel, t)
+	p.Calculate()
+
+	logtest.TestHelperLogContains(`owner id does not match for an update, found: "owner-b", required: "owner-a"`, hook, t)
+}
+
 func TestOwnerMismatchMetricDistribution(t *testing.T) {
 	p := newOwnerMismatchFixture()
 

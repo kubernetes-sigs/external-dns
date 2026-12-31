@@ -239,9 +239,13 @@ func (p *Plan) calculateChanges(t planTable) (*Changes, []*endpoint.Endpoint) {
 	if p.OwnerID != "" {
 		// Deletes are not counted: in a shared zone every foreign record is a
 		// delete candidate on every sync, which would keep the gauge non-zero.
-		for _, current := range changes.UpdateOld {
-			if !current.IsOwnedBy(p.OwnerID) {
-				foreign[current.Key()] = current
+		for _, old := range changes.UpdateOld {
+			if old.IsOwnedBy(p.OwnerID) {
+				continue
+			}
+			foreign[old.Key()] = old
+			if log.IsLevelEnabled(log.DebugLevel) {
+				log.Debugf(`Skipping endpoint %v because owner id does not match for an update, found: "%s", required: "%s"`, old, old.Labels[endpoint.OwnerLabelKey], p.OwnerID)
 			}
 		}
 		for _, current := range foreign {
