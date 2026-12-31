@@ -178,7 +178,7 @@ metadata:
   name: nginx
   annotations:
     external-dns.kubernetes.io/hostname: example.com
-    external-dns.kubernetes.io/ttl: "120" #optional
+    external-dns.kubernetes.io/ttl: "600" #optional; lower values are raised to 600
 spec:
   selector:
     app: nginx
@@ -193,7 +193,7 @@ spec:
 
 Verify that the annotation on the service uses the same hostname as the GoDaddy DNS zone created above. The annotation may also be a subdomain of the DNS zone (e.g. 'www.example.com').
 
-The TTL annotation can be used to configure the TTL on DNS records managed by ExternalDNS and is optional. If this annotation is not set, the TTL on records managed by ExternalDNS will default to 10.
+The TTL annotation can be used to configure the TTL on DNS records managed by ExternalDNS and is optional. If this annotation is not set, the TTL on records managed by ExternalDNS will default to 600.
 
 ExternalDNS uses the hostname annotation to determine which services should be registered with DNS. Removing the hostname annotation will cause ExternalDNS to remove the corresponding DNS records.
 
