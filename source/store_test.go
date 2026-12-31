@@ -405,3 +405,14 @@ func TestStashCRDClients(t *testing.T) {
 		assert.Nil(t, cfg.CRDClients())
 	})
 }
+
+func TestSourceBuildersRegistry(t *testing.T) {
+	assert.Len(t, sourceBuilders, len(types.All))
+	for _, name := range types.All {
+		assert.NotNil(t, sourceBuilders[name], "missing builder for source %q", name)
+	}
+
+	src, err := BuildWithConfig(t.Context(), "unknown-source", nil, &config.Config{})
+	require.ErrorIs(t, err, ErrSourceNotFound)
+	assert.Nil(t, src)
+}
