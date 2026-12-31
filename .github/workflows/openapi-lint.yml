@@ -5,8 +5,7 @@ on:
     paths:
       - 'api/**'
       - '.vacuum.yaml'
-      - 'go.tool.mod'
-      - 'go.tool.sum'
+      - 'mise.toml'
       - '.github/workflows/openapi-lint.yml'
 
 permissions:
@@ -19,10 +18,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Set up dev environment
+        uses: ./.github/actions/dev-env
         with:
-          go-version-file: 'go.mod'
+          cache-scope: openapi-lint
 
       - name: Lint OpenAPI documents
         run: make openapi-lint
