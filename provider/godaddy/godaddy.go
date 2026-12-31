@@ -127,7 +127,7 @@ func (z gdZoneIDName) findZoneRecord(hostname string) (string, *gdRecords) {
 	var suitableZoneID string
 	var suitableZoneRecord *gdRecords
 	for zoneID, zoneRecord := range z {
-		if hostname == zoneRecord.zone || strings.HasSuffix(hostname, "."+zoneRecord.zone) {
+		if inZone(hostname, zoneRecord.zone) {
 			if suitableZoneRecord == nil || len(zoneRecord.zone) > len(suitableZoneRecord.zone) {
 				suitableZoneID = zoneID
 				suitableZoneRecord = zoneRecord
@@ -136,6 +136,33 @@ func (z gdZoneIDName) findZoneRecord(hostname string) (string, *gdRecords) {
 	}
 
 	return suitableZoneID, suitableZoneRecord
+}
+
+// inZone reports whether hostname is the zone apex or a name inside the zone.
+// DNS names are case-insensitive, so app.Example.com belongs to example.com.
+func inZone(hostname, zone string) bool {
+	if strings.EqualFold(hostname, zone) {
+		return true
+	}
+	suffix := "." + zone
+	return len(hostname) >= len(suffix) && strings.EqualFold(hostname[len(hostname)-len(suffix):], suffix)
+}
+
+// relativeName returns the record name GoDaddy uses for hostname in zone:
+// "@" for the apex, otherwise the labels in front of the zone. The zone part
+// is matched in any case.
+func relativeName(hostname, zone string) string {
+	if strings.EqualFold(hostname, zone) {
+		return "@"
+	}
+	suffix := "." + zone
+	if len(hostname) >= len(suffix) && strings.EqualFold(hostname[len(hostname)-len(suffix):], suffix) {
+		if name := hostname[:len(hostname)-len(suffix)]; name != "" {
+			return name
+		}
+		return "@"
+	}
+	return hostname
 }
 
 // newProvider initializes a new GoDaddy DNS based Provider.
@@ -423,11 +450,8 @@ func (p *GDProvider) changeAllRecords(endpoints []gdEndpoint, zoneRecords []*gdR
 		if zone == "" {
 			log.Debugf("Skipping record %s because no hosted zone matching record DNS Name was detected", dnsName)
 		} else {
-			dnsName = strings.TrimSuffix(dnsName, "."+zone)
 			// GoDaddy names apex records "@" for every type.
-			if dnsName == zone || dnsName == "" {
-				dnsName = "@"
-			}
+			dnsName = relativeName(dnsName, zone)
 
 			e.endpoint.RecordTTL = endpoint.TTL(maxOf(defaultTTL, int64(e.endpoint.RecordTTL)))
 
