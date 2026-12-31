@@ -207,11 +207,25 @@ func TestParseLabels(t *testing.T) {
 			},
 		},
 		{
+			name:      "discards valid-looking encryption nonce from plaintext labels",
+			labelText: "heritage=external-dns,external-dns/owner=team-platform,external-dns/txt-encryption-nonce=AAAAAAAAAAAAAAAA",
+			expected: Labels{
+				"owner": "team-platform",
+			},
+		},
+		{
 			name:      "preserves equals in owner value",
 			labelText: "heritage=external-dns,external-dns/owner=team=platform,external-dns/resource=ingress/default/example",
 			expected: Labels{
 				"owner":    "team=platform",
 				"resource": "ingress/default/example",
+			},
+		},
+		{
+			name:      "discards encryption nonce from plaintext labels",
+			labelText: "heritage=external-dns,external-dns/owner=team-platform,external-dns/txt-encryption-nonce=attacker-value",
+			expected: Labels{
+				"owner": "team-platform",
 			},
 		},
 	}

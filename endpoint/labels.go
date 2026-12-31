@@ -78,7 +78,10 @@ func NewLabelsFromStringPlain(labelText string) (Labels, error) {
 			continue
 		}
 		if strings.HasPrefix(key, heritage) {
-			endpointLabels[strings.TrimPrefix(key, heritage+"/")] = val
+			labelKey := strings.TrimPrefix(key, heritage+"/")
+			if labelKey != txtEncryptionNonce {
+				endpointLabels[labelKey] = val
+			}
 		}
 	}
 
