@@ -29,7 +29,7 @@ Skipping endpoint app.example.com 60 IN A  198.51.100.20 [] because owner id doe
 ```
 
 A near-identical message (`... for one or more items to create ...`) covers *creating* a record under a name
-another owner holds — cluster B publishing an `AAAA` where cluster A owns the `A`. Only that case increments
+another owner holds — cluster B publishing an `AAAA` where cluster A owns the `A`. Both cases increment
 the `external_dns_registry_skipped_records_owner_mismatch_per_sync` gauge, see
 [Monitoring](../monitoring/index.md).
 
