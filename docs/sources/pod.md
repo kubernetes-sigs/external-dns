@@ -12,8 +12,13 @@ By default, the pod source will look into the pod annotations to find the FQDN a
 
 ## Routing policies
 
-The pod source reads the `set-identifier` and provider-specific annotations (for example `aws-weight`), so pods
-that publish the same hostname can each get their own record in a routing policy:
+The pod source reads the `set-identifier` and provider-specific annotations (for example `aws-weight`).
+Among the in-tree providers, `set-identifier` is only supported by AWS Route 53.
+
+Records are grouped by hostname, record type and set identifier. Pods created by the same controller (Deployment,
+StatefulSet, DaemonSet) share their annotations, so they end up in one record with all their IPs, not one record per
+pod. To give pods their own record in a routing policy, set a different `set-identifier` on each pod, for example
+with one workload per record:
 
 ```yaml
 apiVersion: v1
