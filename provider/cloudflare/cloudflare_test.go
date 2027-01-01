@@ -846,6 +846,46 @@ func TestCloudflareZones(t *testing.T) {
 	assert.Equal(t, "bar.com", zones[0].Name)
 }
 
+func TestCloudflareGetDomainFilter(t *testing.T) {
+	t.Run("lists managed zones", func(t *testing.T) {
+		p := &CloudFlareProvider{
+			Client:       NewMockCloudFlareClient(),
+			domainFilter: endpoint.NewDomainFilter([]string{"bar.com"}),
+		}
+
+		filter := p.GetDomainFilter()
+
+		assert.True(t, filter.Match("bar.com"))
+		assert.True(t, filter.Match("sub.bar.com"))
+		assert.False(t, filter.Match("a-bar.com"), "apex ownership TXT is outside the zone")
+		assert.False(t, filter.Match("foo.com"), "zone excluded by --domain-filter")
+	})
+
+	t.Run("honors zone ID filter", func(t *testing.T) {
+		client := NewMockCloudFlareClient()
+		client.listZonesError = errors.New("shouldn't need to list zones when ZoneIDFilter in use")
+		p := &CloudFlareProvider{
+			Client:       client,
+			zoneIDFilter: provider.NewZoneIDFilter([]string{"002"}),
+		}
+
+		filter := p.GetDomainFilter()
+
+		assert.True(t, filter.Match("foo.com"))
+		assert.False(t, filter.Match("bar.com"))
+	})
+
+	t.Run("matches everything on list error", func(t *testing.T) {
+		client := NewMockCloudFlareClient()
+		client.listZonesError = errors.New("failed to list zones")
+		p := &CloudFlareProvider{Client: client}
+
+		filter := p.GetDomainFilter()
+
+		assert.True(t, filter.Match("anything.example.org"))
+	})
+}
+
 // test failures on zone lookup
 func TestCloudflareZonesFailed(t *testing.T) {
 

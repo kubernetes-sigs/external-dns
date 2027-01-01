@@ -420,6 +420,21 @@ func (p *CloudFlareProvider) Zones(ctx context.Context) ([]zones.Zone, error) {
 	return result, nil
 }
 
+// GetDomainFilter returns a domain filter matching the zones the provider manages.
+// The TXT registry uses it to skip ownership records outside every zone.
+func (p *CloudFlareProvider) GetDomainFilter() endpoint.DomainFilterInterface {
+	zones, err := p.Zones(context.Background())
+	if err != nil {
+		log.Errorf("failed to list zones for domain filter: %v", err)
+		return &endpoint.DomainFilter{}
+	}
+	zoneNames := make([]string, 0, len(zones))
+	for _, z := range zones {
+		zoneNames = append(zoneNames, z.Name)
+	}
+	return endpoint.NewDomainFilter(zoneNames)
+}
+
 // Records returns the list of records.
 func (p *CloudFlareProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
 	zones, err := p.Zones(ctx)
