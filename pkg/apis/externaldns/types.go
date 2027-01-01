@@ -17,6 +17,7 @@ limitations under the License.
 package externaldns
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -518,6 +519,7 @@ func (cfg *Config) ParseFlags(args []string) error {
 		return err
 	}
 	cfg.resolveDeprecatedFlags()
+	cfg.resolveZoneCacheDurations()
 	cfg.Namespaces = uniqueCommaSeparated(cfg.Namespaces)
 	cfg.ManagedDNSRecordTypes = uniqueRecordTypes(cfg.ManagedDNSRecordTypes)
 	cfg.ExcludeDNSRecordTypes = uniqueRecordTypes(cfg.ExcludeDNSRecordTypes)
@@ -556,6 +558,15 @@ func uniqueRecordTypes(values []string) []string {
 // IsPTRSupported returns true if PTR is included in ManagedDNSRecordTypes.
 func (cfg *Config) IsPTRSupported() bool {
 	return slices.Contains(cfg.ManagedDNSRecordTypes, endpoint.RecordTypePTR)
+}
+
+// resolveZoneCacheDurations makes the zone list caches follow --provider-cache-time unless
+// they have a duration of their own. Their flags default to 0s, so an explicit 0s can't be
+// told apart from an unset flag.
+func (cfg *Config) resolveZoneCacheDurations() {
+	cfg.AWSZoneCacheDuration = cmp.Or(cfg.AWSZoneCacheDuration, cfg.ProviderCacheTime)
+	cfg.AzureZonesCacheDuration = cmp.Or(cfg.AzureZonesCacheDuration, cfg.ProviderCacheTime)
+	cfg.ExoscaleZoneCacheDuration = cmp.Or(cfg.ExoscaleZoneCacheDuration, cfg.ProviderCacheTime)
 }
 
 // resolveDeprecatedFlags reconciles deprecated flags with their replacements.
@@ -627,7 +638,7 @@ func bindFlags(b flags.FlagBinder, cfg *Config) {
 
 	b.StringsVar("unstructured-resource", "When using the unstructured source, specify resources in resource.version.group format (e.g., virtualmachineinstances.v1.kubevirt.io, configmap.v1); specify multiple times for multiple resources", nil, &cfg.UnstructuredResources)
 	b.StringsVar("events-emit", "Events that should be emitted. Specify multiple times for multiple events support (optional, default: none, expected: RecordReady, RecordDeleted, RecordError)", defaultConfig.EmitEvents, &cfg.EmitEvents)
-	b.DurationVar("provider-cache-time", "The time to cache the DNS provider record list requests.", defaultConfig.ProviderCacheTime, &cfg.ProviderCacheTime)
+	b.DurationVar("provider-cache-time", "The time to cache the DNS provider record list requests. The aws, azure and exoscale providers also cache their zone list for this time, unless their zones cache duration flag is set.", defaultConfig.ProviderCacheTime, &cfg.ProviderCacheTime)
 	b.BoolVar("create-ptr", "When enabled, automatically create PTR records for A/AAAA records. Per-resource annotations can override this default. The provider must have authority over the reverse DNS zones (e.g. in-addr.arpa). Include reverse zones in --domain-filter.", defaultConfig.CreatePTR, &cfg.CreatePTR)
 	b.StringsVar("domain-filter", "Limit possible target zones by a domain suffix; specify multiple times for multiple domains (optional)", []string{""}, &cfg.DomainFilter)
 	b.StringsVar("exclude-domains", "Exclude subdomains (optional)", []string{""}, &cfg.DomainExclude)
@@ -654,7 +665,7 @@ func bindFlags(b flags.FlagBinder, cfg *Config) {
 	b.BoolVar("aws-evaluate-target-health", "When using the AWS provider, set whether to evaluate the health of a DNS target (default: enabled, disable with --no-aws-evaluate-target-health)", defaultConfig.AWSEvaluateTargetHealth, &cfg.AWSEvaluateTargetHealth)
 	b.IntVar("aws-api-retries", "When using the AWS API, set the maximum number of retries before giving up.", defaultConfig.AWSAPIRetries, &cfg.AWSAPIRetries)
 	b.BoolVar("aws-prefer-cname", "When using the AWS provider, prefer using CNAME instead of ALIAS (default: disabled)", defaultConfig.AWSPreferCNAME, &cfg.AWSPreferCNAME)
-	b.DurationVar("aws-zones-cache-duration", "When using the AWS provider, set the zones list cache TTL (0s to disable).", defaultConfig.AWSZoneCacheDuration, &cfg.AWSZoneCacheDuration)
+	b.DurationVar("aws-zones-cache-duration", "When using the AWS provider, set the zones list cache TTL (0s to use --provider-cache-time, disabled when both are 0s).", defaultConfig.AWSZoneCacheDuration, &cfg.AWSZoneCacheDuration)
 	b.BoolVar("aws-zone-match-parent", "Expand limit possible target by sub-domains (default: disabled)", defaultConfig.AWSZoneMatchParent, &cfg.AWSZoneMatchParent)
 	b.BoolVar("aws-sd-service-cleanup", "When using the AWS CloudMap provider, delete empty Services without endpoints (default: disabled)", defaultConfig.AWSSDServiceCleanup, &cfg.AWSSDServiceCleanup)
 	b.StringMapVar("aws-sd-create-tag", "When using the AWS CloudMap provider, add tag to created services. The flag can be used multiple times", &cfg.AWSSDCreateTag)
@@ -662,7 +673,7 @@ func bindFlags(b flags.FlagBinder, cfg *Config) {
 	b.StringVar("azure-resource-group", "When using the Azure provider, override the Azure resource group to use (optional)", defaultConfig.AzureResourceGroup, &cfg.AzureResourceGroup)
 	b.StringVar("azure-subscription-id", "When using the Azure provider, override the Azure subscription to use (optional)", defaultConfig.AzureSubscriptionID, &cfg.AzureSubscriptionID)
 	b.StringVar("azure-user-assigned-identity-client-id", "When using the Azure provider, override the client id of user assigned identity in config file (optional)", "", &cfg.AzureUserAssignedIdentityClientID)
-	b.DurationVar("azure-zones-cache-duration", "When using the Azure provider, set the zones list cache TTL (0s to disable).", defaultConfig.AzureZonesCacheDuration, &cfg.AzureZonesCacheDuration)
+	b.DurationVar("azure-zones-cache-duration", "When using the Azure provider, set the zones list cache TTL (0s to use --provider-cache-time, disabled when both are 0s).", defaultConfig.AzureZonesCacheDuration, &cfg.AzureZonesCacheDuration)
 	b.IntVar("azure-maxretries-count", "When using the Azure provider, set the number of retries for API calls (When less than 0, it disables retries). (optional)", defaultConfig.AzureMaxRetriesCount, &cfg.AzureMaxRetriesCount)
 
 	b.IntVar("batch-change-size", "Set the maximum number of DNS record changes that will be submitted to the provider in each batch (optional)", defaultConfig.BatchChangeSize, &cfg.BatchChangeSize)
@@ -710,7 +721,7 @@ func bindFlags(b flags.FlagBinder, cfg *Config) {
 	b.StringVar("exoscale-apizone", "When using Exoscale provider, specify the API Zone (optional)", defaultConfig.ExoscaleAPIZone, &cfg.ExoscaleAPIZone)
 	b.StringVar("exoscale-apikey", "Provide your API Key for the Exoscale provider", defaultConfig.ExoscaleAPIKey, &cfg.ExoscaleAPIKey)
 	b.StringVar("exoscale-apisecret", "Provide your API Secret for the Exoscale provider", defaultConfig.ExoscaleAPISecret, &cfg.ExoscaleAPISecret)
-	b.DurationVar("exoscale-zones-cache-duration", "When using Exoscale provider, set the zones list cache TTL (0s to disable)", defaultConfig.ExoscaleZoneCacheDuration, &cfg.ExoscaleZoneCacheDuration)
+	b.DurationVar("exoscale-zones-cache-duration", "When using Exoscale provider, set the zones list cache TTL (0s to use --provider-cache-time, disabled when both are 0s)", defaultConfig.ExoscaleZoneCacheDuration, &cfg.ExoscaleZoneCacheDuration)
 	b.DurationVar("scaleway-zones-cache-duration", "When using the Scaleway provider, set the zones list cache TTL (0s to disable).", defaultConfig.ScalewayZonesCacheDuration, &cfg.ScalewayZonesCacheDuration)
 
 	// Flags related to RFC2136 provider

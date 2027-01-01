@@ -412,7 +412,8 @@ actually changes — for most deployments zones are added or removed rarely, so 
 longer is appropriate.
 
 > **Note:** Zone list caching is distinct from record caching (`--provider-cache-time`), which
-> caches the DNS records within a zone. Both can be used together. See
+> caches the DNS records within a zone. Both can be used together. For AWS, Azure and Exoscale,
+> the zone list cache uses `--provider-cache-time` when its own flag is left at `0s`. See
 > [DNS provider API rate limits](rate-limits.md) for per-provider flags.
 
 ### Scope provider credentials to specific zones
