@@ -650,6 +650,82 @@ func TestReconcileLoopMigratesLegacyAliasOwnershipTXT(t *testing.T) {
 	}
 }
 
+func TestReconcileLoopSettlesAnnotatedAliasTargetHostedZone(t *testing.T) {
+	h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
+	host := "app." + reconcileZone
+	desired := func(zoneID string) []*endpoint.Endpoint {
+		return []*endpoint.Endpoint{
+			cnameTo("app", "target.external.example.net").
+				WithAliasProperty(endpoint.AliasTrue).
+				WithProviderSpecific(providerSpecificTargetHostedZone, zoneID),
+		}
+	}
+
+	h.mustSettle(desired("ZEXAMPLE123"))
+	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+		require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone(host, recordType))
+		require.True(t, h.ownsRecord(host, recordType))
+	}
+
+	h.mustSettle(desired("ZOTHER456"))
+	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+		require.Equal(t, "ZOTHER456", h.aliasHostedZone(host, recordType))
+		require.True(t, h.ownsRecord(host, recordType))
+		current := h.findRecord(host, recordType)
+		require.NotNil(t, current)
+		zone, ok := current.GetProviderSpecificProperty(providerSpecificTargetHostedZone)
+		require.True(t, ok)
+		require.Equal(t, "ZOTHER456", zone)
+	}
+	h.mustSettle(desired("/hostedzone/ZOTHER456"))
+}
+
+func TestReconcileLoopSettlesInferredTargetHostedZoneAnnotations(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, zone string
+	}{
+		{"canonical", lbOld, canonicalHostedZone(lbOld)},
+		{"same-zone", "target." + reconcileZone, cleanZoneID(reconcileZoneID)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
+			desired := []*endpoint.Endpoint{
+				cnameTo("app", tc.target).
+					WithAliasProperty(endpoint.AliasTrue).
+					WithProviderSpecific(providerSpecificTargetHostedZone, "/hostedzone/"+tc.zone),
+			}
+			h.mustSettle(desired)
+			for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+				require.Equal(t, tc.zone, h.aliasHostedZone("app."+reconcileZone, recordType))
+				_, annotated := h.findRecord("app."+reconcileZone, recordType).GetProviderSpecificProperty(providerSpecificTargetHostedZone)
+				require.False(t, annotated)
+			}
+		})
+	}
+}
+
+func TestReconcileLoopRevertsTargetZoneAfterAnnotationRemoval(t *testing.T) {
+	h := newReconcileLoop(t, reconcileConfig("", ""), "upsert-only", false)
+	host := "app." + reconcileZone
+	require.NoError(t, h.applyChangeBatch(route53Change(route53types.ChangeActionCreate, "target."+reconcileZone, route53types.RRTypeA, "192.0.2.1")))
+	alias := func(zone string) []*endpoint.Endpoint {
+		ep := cnameTo("app", "target."+reconcileZone).WithAliasProperty(endpoint.AliasTrue)
+		if zone != "" {
+			ep.WithProviderSpecific(providerSpecificTargetHostedZone, zone)
+		}
+		return []*endpoint.Endpoint{ep}
+	}
+
+	h.mustSettle(alias("ZEXAMPLE123"))
+	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+		require.Equal(t, "ZEXAMPLE123", h.aliasHostedZone(host, recordType))
+	}
+	h.mustSettle(alias(""))
+	for _, recordType := range []string{endpoint.RecordTypeA, endpoint.RecordTypeAAAA} {
+		require.Equal(t, cleanZoneID(reconcileZoneID), h.aliasHostedZone(host, recordType))
+	}
+}
+
 // TestReconcileLoopKeepsOwnershipWhenPreferCNAMEIsDropped covers an operator removing
 // --aws-prefer-cname, which turns a hostname that was a plain CNAME into an A ALIAS
 // without anything in Kubernetes changing. That rewrites the record type, and with it
