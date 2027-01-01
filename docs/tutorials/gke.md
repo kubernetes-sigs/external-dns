@@ -432,6 +432,19 @@ Create the deployment for ExternalDNS:
 kubectl create --namespace "default" --filename externaldns.yaml
 ```
 
+### TLSA records
+
+Use [DNSSEC on the Cloud DNS zone](https://docs.cloud.google.com/dns/docs/dnssec-advanced#tlsa) before publishing TLSA records.
+To manage them through `DNSEndpoint` resources, enable the [CRD source](../sources/crd.md) with `--source=crd` and follow its [RBAC instructions](../sources/crd.md#rbac-configuration).
+These deployment arguments add TLSA while keeping the default record types enabled.
+
+```yaml
+- --managed-record-types=A
+- --managed-record-types=AAAA
+- --managed-record-types=CNAME
+- --managed-record-types=TLSA
+```
+
 ## Verify ExternalDNS works
 
 The following will deploy a small nginx server that will be used to demonstrate that ExternalDNS is working.
