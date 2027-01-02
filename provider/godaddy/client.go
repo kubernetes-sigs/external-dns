@@ -254,7 +254,16 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		retryAfterSec := retryAfter + jitter/2
 
 		sleepTime := time.Duration(retryAfterSec) * time.Second
+		_ = resp.Body.Close()
 		time.Sleep(sleepTime)
+
+		if req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				return nil, fmt.Errorf("resetting request body for retry: %w", err)
+			}
+			req.Body = body
+		}
 
 		c.Ratelimiter.Wait(req.Context())
 		resp, err = c.Client.Do(req)
