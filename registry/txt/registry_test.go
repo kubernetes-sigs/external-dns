@@ -1508,7 +1508,8 @@ func TestGenerateTXT(t *testing.T) {
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXT := r.generateTXTRecord(record)
+	gotTXT, err := r.generateTXTRecord(record)
+	require.NoError(t, err)
 	assert.Equal(t, expectedTXT, gotTXT)
 }
 
@@ -1528,7 +1529,8 @@ func TestGenerateTXTForA(t *testing.T) {
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXT := r.generateTXTRecord(record)
+	gotTXT, err := r.generateTXTRecord(record)
+	require.NoError(t, err)
 	assert.Equal(t, expectedTXT, gotTXT)
 }
 
@@ -1548,7 +1550,8 @@ func TestGenerateTXTForAAAA(t *testing.T) {
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXT := r.generateTXTRecord(record)
+	gotTXT, err := r.generateTXTRecord(record)
+	require.NoError(t, err)
 	assert.Equal(t, expectedTXT, gotTXT)
 }
 
@@ -1560,14 +1563,14 @@ func TestFailGenerateTXT(t *testing.T) {
 		RecordType: endpoint.RecordTypeCNAME,
 		Labels:     map[string]string{},
 	}
-	// A bad DNS name returns empty expected TXT
-	expectedTXT := make([]*endpoint.Endpoint, 0)
+	// A bad DNS name returns no TXT and an error
 	p := inmemory.NewInMemoryProvider()
 	err := p.CreateZone(testZone)
 	require.NoError(t, err)
 	r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-	gotTXT := r.generateTXTRecord(cnameRecord)
-	assert.Equal(t, expectedTXT, gotTXT)
+	gotTXT, err := r.generateTXTRecord(cnameRecord)
+	require.ErrorContains(t, err, "longer than 63 characters")
+	assert.Empty(t, gotTXT)
 }
 
 func TestTXTRegistryApplyChangesEncrypt(t *testing.T) {
@@ -1695,7 +1698,8 @@ func TestGenerateTXTRecord(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
-			records := r.generateTXTRecord(tc.endpoint)
+			records, err := r.generateTXTRecord(tc.endpoint)
+			require.NoError(t, err)
 
 			require.Len(t, records, 1)
 			assert.Equal(t, endpoint.RecordTypeTXT, records[0].RecordType)
@@ -2122,7 +2126,9 @@ func TestTXTRecordMigration(t *testing.T) {
 
 	createdRecords, _ := r.Records(ctx)
 
-	newTXTRecord := r.generateTXTRecord(createdRecords[0])
+	newTXTRecord, err := r.generateTXTRecord(createdRecords[0])
+
+	require.NoError(t, err)
 
 	expectedTXTRecords := []*endpoint.Endpoint{
 		{
@@ -2138,7 +2144,9 @@ func TestTXTRecordMigration(t *testing.T) {
 
 	updatedRecords, _ := r.Records(ctx)
 
-	updatedTXTRecord := r.generateTXTRecord(updatedRecords[0])
+	updatedTXTRecord, err := r.generateTXTRecord(updatedRecords[0])
+
+	require.NoError(t, err)
 
 	expectedFinalTXT := []*endpoint.Endpoint{
 		{
@@ -2165,7 +2173,8 @@ func TestRecreateRecordAfterDeletion(t *testing.T) {
 	r, _ := newRegistry(p, "%{record_type}-", "", "foo", 0, "", []string{endpoint.RecordTypeA}, []string{}, false, nil, "")
 
 	createdRecords := newEndpointWithOwnerAndLabels("bar.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, ownerID, nil)
-	txtRecord := r.generateTXTRecord(createdRecords)
+	txtRecord, err := r.generateTXTRecord(createdRecords)
+	require.NoError(t, err)
 
 	// 1. Create initial A and TXT records.
 	creates := append([]*endpoint.Endpoint{createdRecords}, txtRecord...)
@@ -2508,7 +2517,8 @@ func TestTXTRecordNameMatchesGeneratedTXT(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, ep := range newEndpoints() {
-					generated := r.generateTXTRecord(ep)
+					generated, err := r.generateTXTRecord(ep)
+					require.NoError(t, err)
 					require.Len(t, generated, 1, ep.DNSName)
 
 					name, ok := r.txtRecordName(ep)
@@ -2516,7 +2526,9 @@ func TestTXTRecordNameMatchesGeneratedTXT(t *testing.T) {
 					assert.Equal(t, generated[0].DNSName, name, "%s %s", ep.RecordType, ep.DNSName)
 				}
 
-				require.Empty(t, r.generateTXTRecord(tooLong))
+				tooLongTXT, err := r.generateTXTRecord(tooLong)
+				require.Error(t, err)
+				require.Empty(t, tooLongTXT)
 				_, ok := r.txtRecordName(tooLong)
 				assert.False(t, ok)
 			})
@@ -2687,5 +2699,41 @@ func TestOwnerIDMigration(t *testing.T) {
 			assert.False(t, changes.HasChanges())
 			assert.Empty(t, changes.UpdateNew)
 		})
+	}
+}
+
+func TestTXTRegistryApplyChangesSkipsCreateWhenTXTNameOverflows(t *testing.T) {
+	ctx := t.Context()
+	p := inmemory.NewInMemoryProvider()
+	require.NoError(t, p.CreateZone(testZone))
+	r, err := newRegistry(p, "", "", "owner", time.Hour, "", []string{}, []string{}, false, nil, "")
+	require.NoError(t, err)
+
+	// 63 characters: a valid label on its own, but "a-" pushes the TXT label to 65.
+	longName := "this-is-a-63-characters-long-label-that-we-do-expect-will-work.test-zone.example.org"
+	changes := &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			newEndpointWithOwner(longName, "1.2.3.4", endpoint.RecordTypeA, ""),
+			newEndpointWithOwner("short.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, ""),
+		},
+	}
+	expected := map[string][]*endpoint.Endpoint{
+		"Create": {
+			newEndpointWithOwner("short.test-zone.example.org", "1.2.3.4", endpoint.RecordTypeA, "owner"),
+			newTXTEndpointWithOwnedRecord("a-short.test-zone.example.org", "\"heritage=external-dns,external-dns/owner=owner\"", "short.test-zone.example.org"),
+		},
+	}
+	p.OnApplyChanges = func(got *plan.Changes) {
+		assert.True(t, testutils.SamePlanChanges(map[string][]*endpoint.Endpoint{"Create": got.Create}, expected))
+	}
+
+	hook := logtest.LogsUnderTestWithLogLevel(log.ErrorLevel, t)
+	require.NoError(t, r.ApplyChanges(ctx, changes))
+	logtest.TestHelperLogContains("Skipping creation of A "+longName, hook, t)
+
+	records, err := p.Records(ctx)
+	require.NoError(t, err)
+	for _, rec := range records {
+		assert.NotEqual(t, longName, rec.DNSName, "record without ownership TXT must not be created")
 	}
 }
