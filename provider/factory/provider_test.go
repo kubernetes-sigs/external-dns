@@ -164,3 +164,19 @@ func TestSelectProvider_Webhook(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, p)
 }
+
+func TestSelectProvider_AlibabaCloud(t *testing.T) {
+	t.Setenv("ALIBABA_CLOUD_STS_REGION", "cn-hangzhou")
+
+	cfg := &externaldns.Config{
+		Provider:               externaldns.ProviderAlibabaCloud,
+		AlibabaCloudConfigFile: "",
+		AlibabaCloudZoneType:   "public",
+	}
+	p, err := Select(t.Context(), cfg, endpoint.NewDomainFilter([]string{"example.com"}))
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	mw, ok := p.(*AliasNormalizingMiddleware)
+	require.True(t, ok)
+	assert.Equal(t, "*alibabacloud.AlibabaCloudProvider", reflect.TypeOf(mw.Provider).String())
+}
