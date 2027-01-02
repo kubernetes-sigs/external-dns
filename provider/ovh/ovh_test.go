@@ -27,11 +27,9 @@ import (
 	"github.com/maxatome/go-testdeep/td"
 	"github.com/miekg/dns"
 	"github.com/ovh/go-ovh/ovh"
-	"github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/ratelimit"
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/plan"
@@ -99,9 +97,8 @@ func TestOvhZones(t *testing.T) {
 	client := new(mockOvhClient)
 	provider := &OVHProvider{
 		client:         client,
-		apiRateLimiter: ratelimit.New(10),
+		apiRateLimiter: newAPIRateLimiter(10),
 		domainFilter:   endpoint.NewDomainFilter([]string{"com"}),
-		cacheInstance:  cache.New(cache.NoExpiration, cache.NoExpiration),
 		dnsClient:      new(mockDnsClient),
 	}
 
@@ -124,7 +121,7 @@ func TestOvhZones(t *testing.T) {
 func TestOvhZoneRecords(t *testing.T) {
 	assert := assert.New(t)
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), dnsClient: nil, UseCache: true}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), dnsClient: nil, UseCache: true}
 
 	// Basic zones records
 	t.Log("Basic zones records")
@@ -150,7 +147,7 @@ func TestOvhZoneRecords(t *testing.T) {
 
 	// Error on getting zone SOA
 	t.Log("Error on getting zone SOA")
-	provider.cacheInstance = cache.New(cache.NoExpiration, cache.NoExpiration)
+	provider.soaCache.Clear()
 	client.On("GetWithContext", "/domain/zone").Return([]string{"example.org"}, nil).Once()
 	client.On("GetWithContext", "/domain/zone/example.org/soa").Return(nil, ovh.ErrAPIDown).Once()
 	zones, records, err = provider.zonesRecords(t.Context())
@@ -187,7 +184,7 @@ func TestOvhZoneRecordsCache(t *testing.T) {
 	assert := assert.New(t)
 	client := new(mockOvhClient)
 	dnsClient := new(mockDnsClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), dnsClient: dnsClient, UseCache: true}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), dnsClient: dnsClient, UseCache: true}
 
 	// First call, cache miss
 	t.Log("First call, cache miss")
@@ -286,7 +283,7 @@ func TestOvhZoneRecordsCache(t *testing.T) {
 func TestOvhRecords(t *testing.T) {
 	assert := assert.New(t)
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 
 	// Basic zones records
 	client.On("GetWithContext", "/domain/zone").Return([]string{"example.org", "example.net"}, nil).Once()
@@ -337,7 +334,7 @@ func TestOvhComputeChanges(t *testing.T) {
 		},
 	}
 
-	provider := &OVHProvider{client: nil, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: nil, apiRateLimiter: newAPIRateLimiter(10)}
 	ovhChanges, err := provider.computeSingleZoneChanges(t.Context(), "example.net", existingRecords, &changes)
 	td.CmpNoError(t, err)
 	td.Cmp(t, ovhChanges, []ovhChange{
@@ -366,7 +363,7 @@ func TestOvhApplyChangesUpdateIgnoresOtherZones(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := new(mockOvhClient)
-			provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+			provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 
 			// example.org holds records with the same type and subdomain.
 			client.On("GetWithContext", "/domain/zone").Return([]string{"example.org", "example.net"}, nil).Once()
@@ -394,7 +391,7 @@ func TestOvhApplyChangesUpdateIgnoresOtherZones(t *testing.T) {
 
 func TestOvhRefresh(t *testing.T) {
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 
 	// Basic zone refresh
 	client.On("PostWithContext", "/domain/zone/example.net/refresh", nil).Return(nil, nil).Once()
@@ -403,7 +400,7 @@ func TestOvhRefresh(t *testing.T) {
 }
 
 func TestOvhNewChange(t *testing.T) {
-	provider := &OVHProvider{client: nil, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: nil, apiRateLimiter: newAPIRateLimiter(10)}
 
 	endpoints := []*endpoint.Endpoint{
 		{DNSName: ".example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -444,7 +441,7 @@ func TestOvhNewChange(t *testing.T) {
 		{DNSName: "test.example.org"},
 	}
 
-	provider = &OVHProvider{client: nil, EnableCNAMERelativeTarget: true, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider = &OVHProvider{client: nil, EnableCNAMERelativeTarget: true, apiRateLimiter: newAPIRateLimiter(10)}
 	changes, _ = provider.newOvhChangeCreateDelete(ovhCreate, endpoints, "example.net", []ovhRecord{})
 	td.Cmp(t, changes, []ovhChange{
 		{Action: ovhCreate, Zone: "example.net", FieldType: "A", SubDomain: "", TTL: 10, Target: "203.0.113.42"},
@@ -460,7 +457,7 @@ func TestOvhNewChange(t *testing.T) {
 		{DNSName: "test.example.org"},
 	}
 
-	provider = &OVHProvider{client: nil, EnableCNAMERelativeTarget: false, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider = &OVHProvider{client: nil, EnableCNAMERelativeTarget: false, apiRateLimiter: newAPIRateLimiter(10)}
 	changes, _ = provider.newOvhChangeCreateDelete(ovhCreate, endpoints, "example.net", []ovhRecord{})
 	td.Cmp(t, changes, []ovhChange{
 		{Action: ovhCreate, Zone: "example.net", FieldType: "A", SubDomain: "", TTL: 10, Target: "203.0.113.42"},
@@ -555,7 +552,7 @@ func TestOvhNewChangeUpdate(t *testing.T) {
 
 func TestOvhApplyChanges(t *testing.T) {
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 	changes := plan.Changes{
 		Create: []*endpoint.Endpoint{
 			{DNSName: "example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -613,7 +610,7 @@ func TestOvhApplyChanges(t *testing.T) {
 
 	// Test Dry-Run
 	client = new(mockOvhClient)
-	provider = &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), DryRun: true}
+	provider = &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), DryRun: true}
 	changes = plan.Changes{
 		Create: []*endpoint.Endpoint{
 			{DNSName: "example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -634,7 +631,7 @@ func TestOvhApplyChanges(t *testing.T) {
 
 	// Test Update
 	client = new(mockOvhClient)
-	provider = &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), DryRun: false}
+	provider = &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), DryRun: false}
 	changes = plan.Changes{
 		UpdateOld: []*endpoint.Endpoint{
 			{DNSName: "example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -657,7 +654,7 @@ func TestOvhApplyChanges(t *testing.T) {
 
 	// Test Update DryRun
 	client = new(mockOvhClient)
-	provider = &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), DryRun: true}
+	provider = &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), DryRun: true}
 	changes = plan.Changes{
 		UpdateOld: []*endpoint.Endpoint{
 			{DNSName: "example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -678,7 +675,7 @@ func TestOvhApplyChanges(t *testing.T) {
 
 	// Test Update 2 records => 1 record
 	client = new(mockOvhClient)
-	provider = &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration), DryRun: false}
+	provider = &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10), DryRun: false}
 	changes = plan.Changes{
 		UpdateOld: []*endpoint.Endpoint{
 			{DNSName: "example.net", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42", "203.0.113.43"}},
@@ -703,7 +700,7 @@ func TestOvhApplyChanges(t *testing.T) {
 
 func TestOvhApplyChangesPunyCode(t *testing.T) {
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 	changes := plan.Changes{
 		Create: []*endpoint.Endpoint{
 			{DNSName: "example.testécassé.fr", RecordType: "A", RecordTTL: 10, Targets: []string{"203.0.113.42"}},
@@ -724,7 +721,7 @@ func TestOvhApplyChangesPunyCode(t *testing.T) {
 
 func TestOvhChange(t *testing.T) {
 	client := new(mockOvhClient)
-	provider := &OVHProvider{client: client, apiRateLimiter: ratelimit.New(10), cacheInstance: cache.New(cache.NoExpiration, cache.NoExpiration)}
+	provider := &OVHProvider{client: client, apiRateLimiter: newAPIRateLimiter(10)}
 
 	// Record creation
 	client.On("PostWithContext", "/domain/zone/example.net/record", ovhRecordFields{SubDomain: "ovh"}).Return(nil, nil).Once()
@@ -771,4 +768,13 @@ func TestNewOvhProvider(t *testing.T) {
 
 	_, err = newProvider(domainFilter, "ovh-eu", 20, false, true)
 	td.CmpNoError(t, err)
+}
+
+func TestNewAPIRateLimiterNonPositiveIsUnlimited(t *testing.T) {
+	for _, perSecond := range []int{0, -1} {
+		limiter := newAPIRateLimiter(perSecond)
+		for range apiRateBurst * 5 {
+			require.True(t, limiter.Allow(), "perSecond=%d must never block", perSecond)
+		}
+	}
 }

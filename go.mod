@@ -40,7 +40,6 @@ require (
 	github.com/openshift/client-go v0.0.0-20261117110410-e591d492769c
 	github.com/oracle/oci-go-sdk/v65 v65.133.0
 	github.com/ovh/go-ovh v1.10.0
-	github.com/patrickmn/go-cache v2.1.0+incompatible
 	github.com/projectcontour/contour v1.33.8
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -50,7 +49,6 @@ require (
 	github.com/szuecs/routegroup-client v0.37.2
 	go.etcd.io/etcd/api/v3 v3.7.4
 	go.etcd.io/etcd/client/v3 v3.7.4
-	go.uber.org/ratelimit v0.3.1
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
@@ -87,7 +85,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
-	github.com/benbjohnson/clock v1.3.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bodgit/gssapi v0.0.4 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect

@@ -24,13 +24,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
 	"github.com/ovh/go-ovh/ovh"
-	"github.com/patrickmn/go-cache"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/time/rate"
 
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/internal/idna"
@@ -38,8 +39,6 @@ import (
 	"sigs.k8s.io/external-dns/pkg/version"
 	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
-
-	"go.uber.org/ratelimit"
 )
 
 // OVHProvider is an implementation of Provider for OVH DNS.
@@ -48,7 +47,7 @@ type OVHProvider struct {
 
 	client ovhClient
 
-	apiRateLimiter ratelimit.Limiter
+	apiRateLimiter *rate.Limiter
 
 	domainFilter *endpoint.DomainFilter
 
@@ -71,8 +70,9 @@ type OVHProvider struct {
 	lastRunRecords []ovhRecord
 	lastRunZones   []string
 
-	cacheInstance *cache.Cache
-	dnsClient     dnsClient
+	// soaCache maps zone name to the ovhSoa (and records) seen at its last full fetch.
+	soaCache  sync.Map
+	dnsClient dnsClient
 }
 
 type ovhClient interface {
@@ -114,6 +114,10 @@ type ovhSoa struct {
 	records []ovhRecord
 }
 
+// apiRateBurst lets requests catch up briefly after an idle period instead of
+// spacing every call strictly at the configured rate.
+const apiRateBurst = 10
+
 const (
 	defaultTTL = 0
 	ovhCreate  = iota
@@ -152,13 +156,21 @@ func newProvider(
 	return &OVHProvider{
 		client:                    client,
 		domainFilter:              domainFilter,
-		apiRateLimiter:            ratelimit.New(apiRateLimit),
+		apiRateLimiter:            newAPIRateLimiter(apiRateLimit),
 		DryRun:                    dryRun,
-		cacheInstance:             cache.New(cache.NoExpiration, cache.NoExpiration),
 		dnsClient:                 new(dns.Client),
 		UseCache:                  true,
 		EnableCNAMERelativeTarget: enableCNAMERelative,
 	}, nil
+}
+
+// newAPIRateLimiter treats perSecond <= 0 as unlimited: a non-positive rate.Limit
+// never refills, which would block the reconcile loop forever after the first burst.
+func newAPIRateLimiter(perSecond int) *rate.Limiter {
+	if perSecond <= 0 {
+		return rate.NewLimiter(rate.Inf, 0)
+	}
+	return rate.NewLimiter(rate.Limit(perSecond), apiRateBurst)
 }
 
 // Records returns the list of records in all relevant zones.
@@ -331,7 +343,9 @@ func (p *OVHProvider) refresh(ctx context.Context, zone string) error {
 	// so that the next run will reload it.
 	p.invalidateCache(zone)
 
-	p.apiRateLimiter.Take()
+	if err := p.apiRateLimiter.Wait(ctx); err != nil {
+		return err
+	}
 	if p.DryRun {
 		log.Infof("OVH: Dry-run: Would have refresh DNS zone %q", zone)
 		return nil
@@ -344,7 +358,9 @@ func (p *OVHProvider) refresh(ctx context.Context, zone string) error {
 }
 
 func (p *OVHProvider) change(ctx context.Context, change ovhChange) error {
-	p.apiRateLimiter.Take()
+	if err := p.apiRateLimiter.Wait(ctx); err != nil {
+		return err
+	}
 
 	switch change.Action {
 	case ovhCreate:
@@ -380,7 +396,7 @@ func (p *OVHProvider) change(ctx context.Context, change ovhChange) error {
 }
 
 func (p *OVHProvider) invalidateCache(zone string) {
-	p.cacheInstance.Delete(zone + "#soa")
+	p.soaCache.Delete(zone)
 }
 
 func (p *OVHProvider) zonesRecords(ctx context.Context) ([]string, []ovhRecord, error) {
@@ -409,7 +425,9 @@ func (p *OVHProvider) zones(ctx context.Context) ([]string, error) {
 	var zones []string
 	var filteredZones []string
 
-	p.apiRateLimiter.Take()
+	if err := p.apiRateLimiter.Wait(ctx); err != nil {
+		return nil, err
+	}
 	if err := p.client.GetWithContext(ctx, "/domain/zone", &zones); err != nil {
 		return nil, err
 	}
@@ -429,7 +447,7 @@ func (p *OVHProvider) records(ctx context.Context, zone *string, records chan<- 
 	eg, ctxErrGroup := errgroup.WithContext(ctx)
 
 	if p.UseCache {
-		if cachedSoaItf, ok := p.cacheInstance.Get(*zone + "#soa"); ok {
+		if cachedSoaItf, ok := p.soaCache.Load(*zone); ok {
 			cachedSoa := cachedSoaItf.(ovhSoa)
 
 			log.Debugf("OVH: zone %s: Checking SOA against %v", *zone, cachedSoa.Serial)
@@ -453,7 +471,9 @@ func (p *OVHProvider) records(ctx context.Context, zone *string, records chan<- 
 
 	log.Debugf("OVH: Getting records for %s from API", *zone)
 
-	p.apiRateLimiter.Take()
+	if err := p.apiRateLimiter.Wait(ctx); err != nil {
+		return err
+	}
 	var soa ovhSoa
 	if p.UseCache {
 		if err := p.client.GetWithContext(ctx, "/domain/zone/"+url.PathEscape(*zone)+"/soa", &soa); err != nil {
@@ -478,7 +498,7 @@ func (p *OVHProvider) records(ctx context.Context, zone *string, records chan<- 
 
 	if p.UseCache {
 		soa.records = ovhRecords
-		_ = p.cacheInstance.Add(*zone+"#soa", soa, cache.DefaultExpiration)
+		p.soaCache.Store(*zone, soa)
 	}
 
 	records <- ovhRecords
@@ -490,7 +510,9 @@ func (p *OVHProvider) record(ctx context.Context, zone *string, id uint64, recor
 
 	log.Debugf("OVH: Getting record %d for %s", id, *zone)
 
-	p.apiRateLimiter.Take()
+	if err := p.apiRateLimiter.Wait(ctx); err != nil {
+		return err
+	}
 	if err := p.client.GetWithContext(ctx, fmt.Sprintf("/domain/zone/%s/record/%d", url.PathEscape(*zone), id), &record); err != nil {
 		return err
 	}
