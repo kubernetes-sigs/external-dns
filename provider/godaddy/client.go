@@ -254,6 +254,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		retryAfterSec := retryAfter + jitter/2
 
 		sleepTime := time.Duration(retryAfterSec) * time.Second
+		_ = resp.Body.Close()
 		time.Sleep(sleepTime)
 
 		c.Ratelimiter.Wait(req.Context())
