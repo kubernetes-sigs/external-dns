@@ -17,8 +17,11 @@ limitations under the License.
 package godaddy
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,4 +71,74 @@ func TestClient_DoWhenQuotaExceeded(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal("QUOTA_EXCEEDED", apiErr.Code)
 	assert.Equal("rate limit exceeded", apiErr.Message)
+}
+
+type trackingReadCloser struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (tr *trackingReadCloser) Close() error {
+	tr.closed.Store(true)
+	return nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestClient_DoRetryClosesResponseBodyAndResetsRequestBody(t *testing.T) {
+	firstBody := &trackingReadCloser{Reader: strings.NewReader("rate limited")}
+	payload := map[string]string{"name": "example"}
+	var attempts atomic.Int32
+	var firstBodyClosedBeforeRetry bool
+	var retriedReqBody string
+
+	client := Client{
+		APIEndPoint: "https://api.godaddy.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				attempt := attempts.Add(1)
+				if req.Body != nil {
+					b, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					require.NoError(t, req.Body.Close())
+					if attempt == 2 {
+						retriedReqBody = string(b)
+					}
+				}
+				if attempt == 1 {
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Retry-After": []string{"1"}},
+						Body:       firstBody,
+						Request:    req,
+					}, nil
+				}
+				firstBodyClosedBeforeRetry = firstBody.closed.Load()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(`{}`)),
+					Request:    req,
+				}, nil
+			}),
+		},
+		Ratelimiter: rate.NewLimiter(rate.Every(time.Second), 60),
+		Timeout:     DefaultTimeout,
+	}
+
+	req, err := client.NewRequest(http.MethodPost, "/v1/domains/example.net/records", payload)
+	require.NoError(t, err)
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, int32(2), attempts.Load())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.True(t, firstBodyClosedBeforeRetry, "expected first 429 response body to be closed before retry")
+	assert.JSONEq(t, `{"name":"example"}`, retriedReqBody)
 }
