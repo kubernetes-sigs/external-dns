@@ -1198,6 +1198,10 @@ hostnames based upon known hostname suffixes which are defined in [aws.go](https
 does not have a known suffix then the suffix can be added into `aws.go` or the [target-hosted-zone annotation](#target-hosted-zone)
 can be used to manually define the ID of the canonical hosted zone.
 
+ExternalDNS automatically recognizes [ELB for Envoy proxies](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-to-elb-envoy-proxy.html)
+in regions with a known hosted zone ID. For example, a target of `example.elb-proxy.eu-west-1.on.aws` produces
+Route 53 A and AAAA alias records by default. You do not need to specify the hosted zone ID.
+
 ## Govcloud caveats
 
 Due to the special nature with how Route53 runs in Govcloud, there are a few tweaks in the deployment settings.
