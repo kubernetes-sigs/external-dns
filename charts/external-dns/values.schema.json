@@ -620,6 +620,14 @@
         "create": {
           "description": "If `true`, create a `ClusterRole` \u0026 `ClusterRoleBinding` with access to the Kubernetes API.",
           "type": "boolean"
+        },
+        "roleAnnotations": {
+          "description": "Annotations to add to the `ClusterRole`/`Role`.",
+          "type": "object"
+        },
+        "roleBindingAnnotations": {
+          "description": "Annotations to add to the `ClusterRoleBinding`/`RoleBinding`.",
+          "type": "object"
         }
       },
       "additionalProperties": true

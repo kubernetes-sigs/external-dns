@@ -63,6 +63,10 @@ rbac:  # @schema additionalProperties: true
   create: true
   # -- Additional rules to add to the `ClusterRole`.
   additionalPermissions: []
+  # -- Annotations to add to the `ClusterRole`/`Role`.
+  roleAnnotations: {}
+  # -- Annotations to add to the `ClusterRoleBinding`/`RoleBinding`.
+  roleBindingAnnotations: {}
 
 # -- Number of replicas of the `external-dns` `Deployment`. external-dns does not
 # support leader election, so this must be `0` or `1` to avoid duplicate or
